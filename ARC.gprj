@@ -1,0 +1,43 @@
+<?xml version="1" encoding="UTF-8"?>
+<!DOCTYPE gowin-fpga-project>
+<Project>
+    <Template>FPGA</Template>
+    <Version>5</Version>
+    <Device name="GW1NR-9C" pn="GW1NR-LV9QN88PC6/I5">gw1nr9c-004</Device>
+    <FileList>
+        <File path="src/core/T80.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/T80_ALU.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/T80_MCode.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/T80_Pack.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/T80_Reg.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/T80sed.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/dac.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/pkg_arc.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_audio.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_clocks_gowin.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_debounce.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_gfxram.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_hdmi_pcm.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_menu_io.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_menu_rom.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_mul4.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_rams.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_render.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_stars_rom.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_gal_snd_tab.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_gal_snd.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_vram_addr.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/gowin/clk_27x5.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/gowin/clk_arc.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/gowin/hdmi/hdmi_audio.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/gowin/hdmi/hdmi_tx.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/gowin/hdmi/hdmi_phy.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/gowin/hdmi/tmds_encoder_2.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/gowin/psram_controller.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/boot/arc_prog_mem.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/top/ARC_top.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/top/ARC_top.cst" type="file.cst" enable="1"/>
+        <File path="src/top/ARC_top.sdc" type="file.sdc" enable="1"/>
+    </FileList>
+</Project>

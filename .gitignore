@@ -1,0 +1,12 @@
+# ROMs y paquetes (copyright)
+roms/
+sd/
+# salidas de Gowin, GHDL y SDCC
+impl/
+build/
+*.gprj.user
+__pycache__/
+menu/build/
+# referencias de terceros / ejecutable de MAME y sus salidas
+tools/mame_ref/
+tools/ref_docs/

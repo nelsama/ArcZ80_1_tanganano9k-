@@ -1,0 +1,61 @@
+// Placa de arcades en Tang Nano 9K. Pines de los proyectos hermanos
+// (pacman_arcade / pengo_arcade) y de NEC-PCENGINE_tangnano9k (SD, LEDs).
+IO_LOC "CLOCK_27" 52;
+IO_PORT "CLOCK_27" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC "btn_reset" 4;
+IO_PORT "btn_reset" IO_TYPE=LVCMOS18 PULL_MODE=UP;
+IO_LOC "btn_s2" 3;
+IO_PORT "btn_s2" IO_TYPE=LVCMOS18 PULL_MODE=UP;
+IO_LOC "btn_start1" 85;
+IO_PORT "btn_start1" IO_TYPE=LVCMOS18 PULL_MODE=UP;
+IO_LOC "btn_credit" 86;
+IO_PORT "btn_credit" IO_TYPE=LVCMOS18 PULL_MODE=UP;
+
+IO_LOC "joy_up" 30;
+IO_PORT "joy_up" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC "joy_down" 33;
+IO_PORT "joy_down" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC "joy_left" 34;
+IO_PORT "joy_left" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC "joy_right" 40;
+IO_PORT "joy_right" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC "joy_start" 35;
+IO_PORT "joy_start" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC "joy_fire" 29;
+IO_PORT "joy_fire" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+IO_LOC "hdmi_tmds_ck_p" 69,68;
+IO_PORT "hdmi_tmds_ck_p" PULL_MODE=NONE DRIVE=8;
+IO_LOC "hdmi_tmds_c0_p" 71,70;
+IO_PORT "hdmi_tmds_c0_p" PULL_MODE=NONE DRIVE=8;
+IO_LOC "hdmi_tmds_c1_p" 73,72;
+IO_PORT "hdmi_tmds_c1_p" PULL_MODE=NONE DRIVE=8;
+IO_LOC "hdmi_tmds_c2_p" 75,74;
+IO_PORT "hdmi_tmds_c2_p" PULL_MODE=NONE DRIVE=8;
+
+IO_LOC "audio_out_l" 77;
+IO_PORT "audio_out_l" IO_TYPE=LVCMOS33 DRIVE=8;
+IO_LOC "audio_out_r" 76;
+IO_PORT "audio_out_r" IO_TYPE=LVCMOS33 DRIVE=8;
+
+IO_LOC "sd_sck" 36;
+IO_PORT "sd_sck" IO_TYPE=LVCMOS33 DRIVE=8;
+IO_LOC "sd_cmd" 37;
+IO_PORT "sd_cmd" IO_TYPE=LVCMOS33 DRIVE=8;
+IO_LOC "sd_cs" 38;
+IO_PORT "sd_cs" IO_TYPE=LVCMOS33 DRIVE=8;
+IO_LOC "sd_dat0" 39;
+IO_PORT "sd_dat0" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+IO_LOC "led_n[0]" 10;
+IO_LOC "led_n[1]" 11;
+IO_LOC "led_n[2]" 13;
+IO_LOC "led_n[3]" 14;
+IO_LOC "led_n[4]" 15;
+IO_LOC "led_n[5]" 16;
+IO_PORT "led_n[0]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_PORT "led_n[1]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_PORT "led_n[2]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_PORT "led_n[3]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_PORT "led_n[4]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_PORT "led_n[5]" IO_TYPE=LVCMOS18 DRIVE=8;
