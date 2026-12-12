@@ -286,7 +286,7 @@ begin
             v28 <= v28 + resize(pr28b(33 downto 20), 24);
           end if;
         when 11 =>
-          cvq := resize(pr28c(41 - 8 downto 10 - 8), 32);
+          cvq := resize(pr28c(33 downto 10), 32);
           if nbit = '1' then cvq := cvq + to_unsigned(V072, 32); end if;
           ci := to_integer(cvq(31 downto 15));
           if ci > 127 then ci := 127; end if;
