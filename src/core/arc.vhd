@@ -174,6 +174,11 @@ architecture RTL of ARC is
     signal cpu_busrq_l      : std_logic;
     signal cpu_busak_l      : std_logic;
     signal cpu_addr         : std_logic_vector(15 downto 0);
+    -- direccion propia de la ROM del menu: evita que la sintesis meta funciones de decodificacion
+    -- (launch, ld_we, go...) en el ancho libre de sus bloques de BSRAM
+    signal menu_rom_a       : std_logic_vector(12 downto 0);
+    attribute syn_keep : boolean;
+    attribute syn_keep of menu_rom_a : signal is true;
     signal cpu_data_out     : std_logic_vector(7 downto 0);
     signal cpu_data_in      : std_logic_vector(7 downto 0);
 
@@ -564,11 +569,12 @@ begin
                          (cpu_rd_l = '0') and (rom_hit_r = '0') else '1';
 
   -- ROM del menu (BSRAM)
+  menu_rom_a <= cpu_addr(12 downto 0);
   u_menu_rom : entity work.ARC_MENU_ROM
     port map (
       CLK   => clk,
       ENA_6 => ena_6,
-      ADDR  => cpu_addr(12 downto 0),
+      ADDR  => menu_rom_a,
       DATA  => menu_rom_q
       );
 
