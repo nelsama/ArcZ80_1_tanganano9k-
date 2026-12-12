@@ -160,6 +160,16 @@ Hecho y verificado:
 - `arc_render`: modos 2/3 usan un constructor de sprites/balas/estrellas **por filas** (buffer `sbuf` de 1024 entradas, `rowm`),
   modos 0/1 por columnas. Verificado: `DISP=n python sim/cmp_pac.py sd/PACMAN.ARC 1500` (y MSPACMAN con `PD=tools/mame_ref/out/ms`, 3400)
   y `DISP=n python sim/cmp_gal.py` (tras `tb_gal -gDISP=n`): 0 diferencias en los 4 modos.
+- **Sonido de Galaxian refactorizado (2026-12-12)**: `arc_gal_snd.vhd` ahora tiene ruta rápida (1,536 MHz: contadores, 555 del fondo y del disparo,
+  filtros de salida) y ruta lenta a 48 kHz con **un solo multiplicador (DSP) compartido** (10 operaciones de 3 ciclos: C21, C25, C28 y el filtro de
+  estado variable del golpe). Ganancias de VOL y de la mezcla se aplican a la entrada de los filtros (lineal), no se multiplica a 1,5 MHz.
+  Coste: 2129 -> 1692 celdas (LUT+ALU) y DSP 10 -> ~4; lógica total 96 % -> 88 %. Referencia dorada: `sim/arc_gal_snd_ref.vhd` (módulo anterior).
+  Verificación: `sim/tb_snd_cmp.vhd -gSC=0..5` + `python tools/cmp_snd_new.py` (tono/fondo/golpe/reposo: dif rms < 0,4 %; disparo y mezcla son caóticos
+  muestra a muestra, pero envolvente, centroide y planitud coinciden <2 %) y `tools/cmp_snd2.py` contra MAME (igual que antes). Síntesis aislada del
+  módulo en 6 s: `build/synsnd/` (create_project + run syn; `count.py` cuenta celdas del .vg).
+  Perfil (por qué aún pesa): fondo+LFO ~450, 4 bloques lentos ~250 c/u con sus consumidores; el 8035 de Donkey Kong seguiría sin caber del todo.
+- Corrección del disparo (2026-12-12): `pr28c(41-8 downto 10-8)` saturaba el control del 555 (tono fijo 4 kHz); ahora coincide con MAME en nivel y espectro.
+  Filtro paso bajo de 2 polos (~15 kHz) antes de decimar (el tono ultrasónico con pitch 0xFF se oía como pitido).
 - Pendiente: Galaxian start 2 sin mapear, cocktail/flip, estrellas con fase del barrido no reproducible, todo sin probar en placa.
 
 ## 4. Juegos futuros (misma plataforma)
