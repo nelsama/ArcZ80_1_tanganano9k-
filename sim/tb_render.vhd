@@ -1,9 +1,12 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use std.textio.all;
+use ieee.std_logic_textio.all;
 
 entity tb_render is
-  generic (GAL : std_logic := '0');
+  generic (GAL : std_logic := '0'; LAT : integer := 8; JIT : integer := 1;
+           GFXB : std_logic := '0'; CTB : std_logic := '0'; PALB : std_logic := '0');
 end;
 
 architecture sim of tb_render is
@@ -22,7 +25,12 @@ architecture sim of tb_render is
   signal h1, v1, h2, v2 : unsigned(9 downto 0);
   signal done : boolean := false;
   signal lfsr : unsigned(31 downto 0) := x"ACE1BEEF";
+  signal gq_req, gq_ack : std_logic;
+  signal gq_a : std_logic_vector(21 downto 0);
+  signal gq_d : std_logic_vector(15 downto 0);
 begin
+  gfx <= GFXB after 5 ms; ct <= CTB after 6 ms; pal <= PALB after 7 ms;
+  u_gm : entity work.gfx_model generic map (LAT => LAT, JIT => JIT, FILE_N => "build/rt/gfx_rand.txt") port map (clk_pix, gq_req, gq_a, gq_ack, gq_d);
   clk_pix  <= not clk_pix  after 18.518 ns when not done;
   clk_core <= not clk_core after 21.164 ns when not done;
 
@@ -32,16 +40,23 @@ begin
               ld_we => ld_we, ld_tgt => ld_tgt, ld_a => ld_a, ld_d => ld_d,
               clk_pix => clk_pix, out_r => r1, out_g => g1, out_b => b1,
               out_hs => hs1, out_h => h1, out_v => v1, out_vs => vs1, out_de => de1);
-  u_new : entity work.arc_render
+  u_new : entity work.arc_render generic map (SXC => 273)
     port map (clk_core => clk_core, snp_we => snp_we, snp_xy => snp_xy, snp_a => snp_a, snp_d => snp_d,
               gfxbank => gfx, ctbank => ct, palbank => pal, spr_en => '1', gal_mode => '0', disp => "00",
               ld_we => ld_we, ld_tgt => ld_tgt, ld_a => ld_a, ld_d => ld_d,
+              gfx_req => gq_req, gfx_a => gq_a, gfx_ack => gq_ack, gfx_d => gq_d,
               clk_pix => clk_pix, out_r => r2, out_g => g2, out_b => b2,
               out_hs => hs2, out_h => h2, out_v => v2, out_vs => vs2, out_de => de2);
 
   -- estimulos en el dominio de clk_core
   p_stim : process
     variable s : unsigned(31 downto 0) := x"1234ABCD";
+    file fr : text open read_mode is "build/rt/rom_rand.txt";
+    variable l : line;
+    variable x : std_logic_vector(7 downto 0);
+    type ba is array (natural range <>) of std_logic_vector(7 downto 0);
+    variable m : ba(0 to 16384 + 256 + 32 - 1);
+    variable k : integer := 0;
     procedure rnd is begin
       s := s xor shift_left(s, 13); s := s xor shift_right(s, 17); s := s xor shift_left(s, 5);
     end procedure;
@@ -60,10 +75,12 @@ begin
     end procedure;
   begin
     wait for 1 us;
-    for i in 0 to 8191 loop rnd; ld(1, i, to_integer(s(7 downto 0))); end loop;
-    for i in 0 to 8191 loop rnd; ld(2, i, to_integer(s(15 downto 8))); end loop;
-    for i in 0 to 255 loop rnd; ld(3, i, to_integer(s(3 downto 0))); end loop;
-    for i in 0 to 31 loop rnd; ld(3, 512 + i, to_integer(s(7 downto 0))); end loop;
+    -- ROMs aleatorias de build/rt/rom_rand.txt (tiles, sprites, lookup, paleta)
+    while not endfile(fr) loop readline(fr, l); hread(l, x); m(k) := x; k := k + 1; end loop;
+    for i in 0 to 8191 loop ld(1, i, to_integer(unsigned(m(i)))); end loop;
+    for i in 0 to 8191 loop ld(2, i, to_integer(unsigned(m(8192 + i)))); end loop;
+    for i in 0 to 255 loop ld(3, i, to_integer(unsigned(m(16384 + i)))); end loop;
+    for i in 0 to 31 loop ld(3, 512 + i, to_integer(unsigned(m(16384 + 256 + i)))); end loop;
     for i in 0 to 1023 loop rnd; ev('0', i, to_integer(s(7 downto 0))); end loop;           -- vram
     for i in 0 to 1023 loop rnd; ev('0', 1024 + i, to_integer(s(11 downto 4))); end loop;   -- cram
     for i in 0 to 15 loop rnd; ev('1', i, 20 + to_integer(s(7 downto 0)) mod 200); end loop;       -- posiciones

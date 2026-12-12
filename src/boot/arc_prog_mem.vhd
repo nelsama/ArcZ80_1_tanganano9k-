@@ -43,6 +43,12 @@ entity arc_prog_mem is
     rom_hit         : out   std_logic;
     rom_data        : out   std_logic_vector(7 downto 0);
 
+    -- lectura de graficos para el renderizador (dominio de clk_pix, asincrono: toggles)
+    gfx_req         : in    std_logic;
+    gfx_a           : in    std_logic_vector(21 downto 0);   -- direccion de byte (par), estable mientras se atiende
+    gfx_ack         : out   std_logic;
+    gfx_d           : out   std_logic_vector(15 downto 0);
+
     -- puerto de escritura (lo maneja el menu)
     pw_t            : in    std_logic;
     pw_a            : in    std_logic_vector(21 downto 0);
@@ -104,6 +110,16 @@ architecture rtl of arc_prog_mem is
   signal p_cyc    : unsigned(1 downto 0) := (others => '0');
   signal k_hit    : std_logic;
 
+  -- lectura de graficos (la CPU tiene prioridad; un acceso en curso no se interrumpe)
+  signal gq_s     : std_logic_vector(2 downto 0) := (others => '0');
+  signal g_pend   : std_logic := '0';
+  signal g_a      : std_logic_vector(21 downto 1) := (others => '0');
+  signal p_gfx    : std_logic := '0';
+  signal g_ack_r  : std_logic := '0';
+  signal g_d_r    : std_logic_vector(15 downto 0) := (others => '0');
+  attribute syn_preserve : boolean;
+  attribute syn_preserve of gq_s : signal is true;
+
   function idx(m1 : std_logic) return integer is
   begin
     if m1 = '0' then return 0; else return 1; end if;
@@ -142,7 +158,10 @@ begin
     );
 
   mem_addr <= w_addr when w_busy = '1' else
+              g_a & '0' when p_gfx = '1' else
               "000000" & p_a & '0';
+  gfx_ack  <= g_ack_r;
+  gfx_d    <= g_d_r;
   mem_din  <= w_din;
   ready    <= ready_r;
   wbusy    <= w_pend or w_busy;
@@ -160,6 +179,13 @@ begin
       k_a    <= rom_a(15 downto 1);
       k_v    <= rom_sel;
 
+      -- peticion de graficos: toggle asincrono -> sincroniza (3 etapas) y la anota
+      gq_s <= gq_s(1 downto 0) & gfx_req;
+      if gq_s(2) /= gq_s(1) then
+        g_pend <= '1';
+        g_a    <= gfx_a(21 downto 1);
+      end if;
+
       -- sincroniza pw_t (relojes sincronos) y detecta el cambio
       wt_s <= wt_s(1 downto 0) & pw_t;
       if wt_s(2) /= wt_s(1) then
@@ -173,6 +199,11 @@ begin
         init_cnt <= (others => '0');
         e_v     <= (others => '0');
         p_busy  <= '0';
+        p_gfx   <= '0';
+        g_pend  <= '0';
+        -- una peticion de graficos hecha durante el reset (o a medias) se da por atendida: el renderizador
+        -- no se queda esperando para siempre (los dos lados vuelven a tener la misma paridad)
+        g_ack_r <= gq_s(2);
         w_pend  <= '0';
         w_busy  <= '0';
         wt_s    <= (others => pw_t);
@@ -201,6 +232,13 @@ begin
           mem_rd <= '1';
           p_view <= k_view;
           p_a    <= k_a;
+          p_gfx  <= '0';
+          p_cyc  <= (others => '0');
+          p_busy <= '1';
+        elsif g_pend = '1' then
+          mem_rd <= '1';
+          p_gfx  <= '1';
+          g_pend <= '0';
           p_cyc  <= (others => '0');
           p_busy <= '1';
         end if;
@@ -209,9 +247,15 @@ begin
           p_cyc <= p_cyc + 1;
         end if;
         if p_cyc >= 1 and mem_busy = '0' then
-          e_v(idx(p_view)) <= '1';
-          e_a(idx(p_view)) <= p_a;
-          e_w(idx(p_view)) <= mem_dout;
+          if p_gfx = '1' then
+            g_d_r   <= mem_dout;
+            g_ack_r <= not g_ack_r;
+            p_gfx   <= '0';
+          else
+            e_v(idx(p_view)) <= '1';
+            e_a(idx(p_view)) <= p_a;
+            e_w(idx(p_view)) <= mem_dout;
+          end if;
           p_busy           <= '0';
         end if;
       end if;

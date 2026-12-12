@@ -65,7 +65,7 @@ use work.pkg_arc.all;
 entity ARC is
   generic (
     -- maquina al arrancar (0 = menu). Solo para simulacion: en la placa, 0.
-    BOOT_MACHINE          : integer range 0 to 3 := 0
+    BOOT_MACHINE          : integer range 0 to 7 := 0
   );
   port (
    -- O_STRATAFLASH_ADDR    : out   std_logic_vector(23 downto 0);
@@ -107,6 +107,8 @@ entity ARC is
     O_PALBANK             : out   std_logic;
     O_CTBANK              : out   std_logic;
     O_GFXBANK             : out   std_logic;
+    O_MC                  : out   std_logic;
+    O_GBK                 : out   std_logic_vector(2 downto 0);
     O_CFG_DISP            : out   std_logic_vector(1 downto 0);   -- modo de imagen (menu)
 
     -- Bus de carga de las RAMs de graficos y PROMs (dominio core)
@@ -114,6 +116,11 @@ entity ARC is
     O_LD_TGT              : out   std_logic_vector(1 downto 0);
     O_LD_A                : out   std_logic_vector(15 downto 0);
     O_LD_D                : out   std_logic_vector(7 downto 0);
+    -- lectura de graficos de la PSRAM para el renderizador (dominio de clk_pix, toggles)
+    I_GFX_REQ             : in    std_logic;
+    I_GFX_A               : in    std_logic_vector(21 downto 0);
+    O_GFX_ACK             : out   std_logic;
+    O_GFX_D               : out   std_logic_vector(15 downto 0);
 
     -- Estado
     O_MACHINE             : out   std_logic_vector(1 downto 0);
@@ -185,7 +192,8 @@ architecture RTL of ARC is
     signal sync_bus_cs_l    : std_logic;
 
     -- maquina en marcha
-    signal machine          : std_logic_vector(1 downto 0) := std_logic_vector(to_unsigned(BOOT_MACHINE, 2));
+    constant BOOT_M3        : std_logic_vector(2 downto 0) := std_logic_vector(to_unsigned(BOOT_MACHINE, 3));
+    signal machine          : std_logic_vector(1 downto 0) := BOOT_M3(1 downto 0);
     signal is_menu          : std_logic;
     signal is_pac           : std_logic;
     signal is_pengo         : std_logic;
@@ -196,7 +204,10 @@ architecture RTL of ARC is
     signal soft_rst         : std_logic;
     signal to_menu_q        : std_logic := '0';
     signal launch           : std_logic;
-    signal launch_m         : std_logic_vector(1 downto 0);
+    signal launch_m         : std_logic_vector(2 downto 0);
+    signal gal_mc           : std_logic := BOOT_M3(2);
+    signal gal_gbk          : std_logic_vector(2 downto 0) := "000";
+    signal cpu_addr_t       : std_logic_vector(15 downto 0);
 
     -- memoria de programa en PSRAM
     signal clk_mem          : std_logic;
@@ -315,6 +326,12 @@ begin
   is_pengo <= '1' when machine = "10" else '0';
   is_gal   <= '1' when machine = "11" else '0';
   O_MACHINE <= machine;
+  O_MC      <= gal_mc and is_gal;
+  O_GBK     <= gal_gbk;
+  -- Moon Cresta: misma placa que Galaxian con los bits A15 y A14 del mapa intercambiados
+  -- (RAM 0x8000, video 0x9000, objetos 0x9800, E/S 0xA000); el resto del diseno ve el mapa de Galaxian
+  cpu_addr <= (cpu_addr_t(14) & cpu_addr_t(15) & cpu_addr_t(13 downto 0))
+              when (is_gal = '1' and gal_mc = '1') else cpu_addr_t;
   O_DBG_ADDR   <= cpu_addr;
   O_DBG_M1_L   <= cpu_m1_l;
   O_DBG_MREQ_L <= cpu_mreq_l;
@@ -449,8 +466,14 @@ begin
       nmi_cnt <= (others => '0');
     elsif (ena_6 = '1') then
       if (is_gal = '1') and (cpu_mreq_l = '0') and (cpu_wr_l = '0') and
-         (cpu_addr = x"7001") then
+         ((cpu_addr = x"7001" and gal_mc = '0') or (cpu_addr = x"7000" and gal_mc = '1')) then
         nmi_en <= cpu_data_out(0);
+      end if;
+      if (reset = '1') or (soft_rst = '1') then
+        gal_gbk <= "000";
+      elsif (is_gal = '1') and (gal_mc = '1') and (cpu_mreq_l = '0') and (cpu_wr_l = '0') and
+            (cpu_addr(15 downto 2) = x"600" & "00") and (cpu_addr(1 downto 0) /= "11") then
+        gal_gbk(to_integer(unsigned(cpu_addr(1 downto 0)))) <= cpu_data_out(0);
       end if;
       if do_hsync and (vcnt = "111101111") and (nmi_en = '1') then
         nmi_cnt <= x"8";
@@ -485,7 +508,7 @@ begin
               RFSH_n  => cpu_rfsh_l,
               HALT_n  => cpu_halt_l,
               BUSAK_n => cpu_busak_l,
-              A       => cpu_addr,
+              A       => cpu_addr_t,
               DI      => cpu_data_in,
               DO      => cpu_data_out
               );
@@ -537,6 +560,10 @@ begin
       rom_a           => rom_a,
       rom_hit         => rom_hit,
       rom_data        => rom_data,
+      gfx_req         => I_GFX_REQ,
+      gfx_a           => I_GFX_A,
+      gfx_ack         => O_GFX_ACK,
+      gfx_d           => O_GFX_D,
       pw_t            => pw_t,
       pw_a            => pw_a,
       pw_d            => pw_d,
@@ -622,10 +649,12 @@ begin
     wait until rising_edge(clk);
     to_menu_q <= I_TO_MENU;
     if (reset = '1') then
-      machine  <= std_logic_vector(to_unsigned(BOOT_MACHINE, 2));
+      machine  <= BOOT_M3(1 downto 0);
+      gal_mc   <= BOOT_M3(2);
       soft_cnt <= (others => '0');
     elsif (launch = '1') then
-      machine  <= launch_m;
+      machine  <= launch_m(1 downto 0);
+      gal_mc   <= launch_m(2);
       soft_cnt <= (others => '0');
     elsif (I_TO_MENU = '1') and (to_menu_q = '0') then
       machine  <= "00";
@@ -1043,7 +1072,11 @@ begin
         -- IN1 b0 start 1, b1 start 2
         in0_reg <= "000" & button_debounced(4) & button_debounced(3) & button_debounced(2) &
                    '0' & button_debounced(7);
-        in1_reg <= cfg_dip_b(7 downto 6) & "0000" & button_debounced(6) & button_debounced(5);
+        if gal_mc = '1' then
+          in1_reg <= "10" & "0000" & button_debounced(6) & button_debounced(5);   -- bonus 30000, ingles
+        else
+          in1_reg <= cfg_dip_b(7 downto 6) & "0000" & button_debounced(6) & button_debounced(5);
+        end if;
       else
         -- Pengo (y menu)
         in0_reg <= (not button_debounced(4)) & '1' & '1' & (not button_debounced(7)) &
@@ -1065,6 +1098,7 @@ begin
       --   Pac-Man/Ms. Pac-Man: DIP A = 0x5080; Pengo: A = DSW2 (0x9000), B = DSW1 (0x9040);
       --   Galaxian: A = DSW0 (0x7000), B(7:6) = coinage (IN1).
       dipsw_reg <= cfg_dip_a;
+      if (machine = "11") and (gal_mc = '1') then dipsw_reg <= x"00"; end if;   -- Moon Cresta: 1 moneda/1 credito
       if (machine = "10") then
         dsw1_reg <= cfg_dip_b;
       end if;

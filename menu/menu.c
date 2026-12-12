@@ -13,7 +13,8 @@ typedef unsigned long u32;
 #define SPI_ST  REG(0xC001)   // W: bit0 CS, bit1 rapido   R: b7 ocupado, b6 PSRAM lista, b5 escritura pendiente
 #define ADR_L   REG(0xC002)
 #define ADR_H   REG(0xC003)
-#define TGT     REG(0xC004)   // 0 programa (PSRAM), 1 tiles, 2 sprites, 3 PROMs
+#define TGT     REG(0xC004)   // 0 PSRAM (programa y graficos), 3 PROMs
+#define PAGE    REG(0xC00E)   // pagina de la PSRAM (bits 21:16): 0 programa, 1-4 graficos, 5-6 fuente del menu
 #define DMA     REG(0xC005)   // copia 512 bytes de la SD
 #define LAUNCH  REG(0xC006)   // 1 = Pac-Man/Ms. Pac-Man, 2 = Pengo
 #define WRB     REG(0xC007)   // escribe un byte en el destino
@@ -254,26 +255,45 @@ static void put_dec(u8 sx, u8 sy, u8 v, u8 color) {
 // dato a un destino (RAM de tiles / sprites / PROMs) con la direccion automatica
 static void set_dst(u8 tgt, u16 addr) { ADR_L = (u8)addr; ADR_H = (u8)(addr >> 8); TGT = tgt; }
 
-// Fuente, lookup y paleta del menu. Los juegos las sustituyen al cargarse.
+// Fuente, lookup y paleta del menu. Los juegos las sustituyen al cargarse (la fuente va aparte,
+// en las paginas 5 y 6 de la PSRAM, y no se pisa).
+// Los tiles se leen por la PSRAM en dos disposiciones (tools/gfxconv.py):
+//   pagina 5: tiles por columna, una palabra por (codigo, x): pixel y en los bits 2y+1:2y
+//   pagina 6: tiles por fila,    una palabra por (codigo, y): pixel x en los bits 2x+1:2x
+// El glifo ocupa las columnas x = 0..4 (bit x de g[6 - y]) y las filas y = 2..6; el pixel vale 1.
 static void init_gfx(void) {
-  u8 c, y;
-  u16 i;
+  u8 c, k, v, yy;
+  u16 w, m, j;
   const u8 *g;
-  set_dst(1, 0);
-  for (i = 0; i < 32 * 16; ++i) WRB = 0;               // tiles 0x00-0x1F vacios
-  for (c = 0; c < 64; ++c) {                           // ASCII 0x20-0x5F
+  while (!(SPI_ST & 0x40)) ;                           // PSRAM lista
+  // pagina 5: tiles por columna. Palabra (codigo, x=k): pixel y (2..6) = bit k de g[6-y]
+  PAGE = 5;
+  set_dst(0, 0);
+  for (j = 0; j < 32 * 8; ++j) { WRB = 0; WRB = 0; }   // codigos 0x00-0x1F vacios
+  for (c = 0; c < 64; ++c) {
     g = font5x7[c];
-    // El renderizador gira la imagen: xx del tile = vertical (hacia abajo), yy = 7 - horizontal.
-    // El glifo ocupa las columnas h = 1..5 (columna k de la fuente = h k+1) y las filas v = 0..6
-    // (bit v del byte de columna). Valor de pixel 1 = plano bajo, bit 3-(xx&3).
-    // Bytes 0-7: xx = 4..7 (v = 4..7); bytes 8-15: xx = 0..3 (v = 0..3). Fila yy <- columna 6-yy.
-    for (y = 0; y < 8; ++y) {
-      u8 v = (y >= 2 && y <= 6) ? g[6 - y] : 0;
-      WRB = (((v >> 4) & 1) << 3) | (((v >> 5) & 1) << 2) | (((v >> 6) & 1) << 1);
+    for (k = 0; k < 8; ++k) {
+      w = 0;
+      for (yy = 6; yy >= 2; --yy) w = (w << 2) | ((g[6 - yy] >> k) & 1);
+      w <<= 4;
+      WRB = (u8)w;
+      WRB = (u8)(w >> 8);
     }
-    for (y = 0; y < 8; ++y) {
-      u8 v = (y >= 2 && y <= 6) ? g[6 - y] : 0;
-      WRB = ((v & 1) << 3) | ((v & 2) << 1) | ((v & 4) >> 1) | ((v & 8) >> 3);
+  }
+  // pagina 6: tiles por fila. Palabra (codigo, y=k): pixel x (0..6) = bit x de g[6-k] (k = 2..6)
+  PAGE = 6;
+  set_dst(0, 0);
+  for (j = 0; j < 32 * 8; ++j) { WRB = 0; WRB = 0; }
+  for (c = 0; c < 64; ++c) {
+    g = font5x7[c];
+    for (k = 0; k < 8; ++k) {
+      w = 0;
+      if (k >= 2 && k <= 6) {
+        v = g[6 - k];
+        for (m = 1; v; m <<= 2, v >>= 1) if (v & 1) w |= m;
+      }
+      WRB = (u8)w;
+      WRB = (u8)(w >> 8);
     }
   }
   // lookup: color c -> pixel 1 en el color c+1 de la paleta
@@ -316,7 +336,7 @@ static u8 scan_games(void) {
         gname[ngames][i + 2] = 0;
         gmach[ngames] = 0;
       } else {
-        if (p[8] != 'A' || p[9] != 'R' || p[10] != 'C' || RD32(o + 28) < 163UL * 512) continue;
+        if (p[8] != 'A' || p[9] != 'R' || p[10] != 'C' || RD32(o + 28) < 195UL * 512) continue;
         for (i = 0; i < 8 && p[i] != ' '; ++i) gname[ngames][i] = p[i];
         gname[ngames][i] = 0;
         gmach[ngames] = 0xFE;                             // por verificar
@@ -333,8 +353,8 @@ done:
     if (gmach[i] == 0xFE) {
       seek_cl(gcl[i]);
       if (!sd_read(cur_lba)) return 0;
-      if (!(buf[0] == 'A' && buf[1] == 'R' && buf[2] == 'C' && buf[3] == '1' &&
-            (buf[4] >= 1 && buf[4] <= 3))) continue;
+      if (!(buf[0] == 'A' && buf[1] == 'R' && buf[2] == 'C' && buf[3] == '3' &&
+            ((buf[4] >= 1 && buf[4] <= 3) || buf[4] == 7))) continue;
       gmach[i] = buf[4];
       for (k = 0; k < 24; ++k) gname[i][k] = buf[8 + k];
       gname[i][24] = 0;
@@ -353,23 +373,25 @@ done:
 }
 
 // --- carga de un paquete ----------------------------------------------------------
-// sectores: 1-128 programa, 129-144 tiles, 145-160 sprites, 161 lookup+ondas, 162 paleta
+// sectores: 1-128 programa, 129-192 graficos (paginas 1-4 de la PSRAM, 16 sectores cada una),
+// 193 lookup+ondas, 194 paleta
 static u8 load_game(u8 g) {
-  u8 n, tgt;
+  u8 n, tgt, pg;
   u16 addr, k;
   while (!(SPI_ST & 0x40)) ;                          // PSRAM lista
   seek_cl(gcl[g]);
-  for (n = 1; n <= 162; ++n) {
+  for (n = 1; n <= 194; ++n) {
     if (!advance()) return 0;
-    if (n <= 128)      { tgt = 0; addr = (u16)(n - 1) << 9; }
-    else if (n <= 144) { tgt = 1; addr = (u16)(n - 129) << 9; }
-    else if (n <= 160) { tgt = 2; addr = (u16)(n - 145) << 9; }
-    else if (n == 161) { tgt = 3; addr = 0; }
-    else               { tgt = 3; addr = 512; }
+    tgt = 0; pg = 0;
+    if (n <= 128)      { addr = (u16)(n - 1) << 9; }
+    else if (n <= 192) { pg = 1 + ((n - 129) >> 4); addr = (u16)((n - 129) & 15) << 9; }
+    else               { tgt = 3; addr = (n == 193) ? 0 : 512; }
+    PAGE = pg;
     if (!sd_dma(cur_lba, tgt, addr)) return 0;
     k = n;
-    if ((k & 7) == 0) { put_dec(12, 20, (u8)(k * 100 / 162), COL_TITLE); putc_at(15, 20, '%', COL_TITLE); }
+    if ((k & 7) == 0) { put_dec(12, 20, (u8)(k * 100 / 194), COL_TITLE); putc_at(15, 20, '%', COL_TITLE); }
   }
+  PAGE = 0;
   while (SPI_ST & 0x20) ;                             // ultima palabra a la PSRAM
   return 1;
 }
@@ -464,7 +486,7 @@ static void apply_hw(void) { CFG_DISP = cfg[0]; CFG_MISC = cfg[1]; }
 static void apply_dip(u8 m) {
   if (m == 1) CFG_DIPA = cfg[2];
   else if (m == 2) { CFG_DIPA = cfg[3]; CFG_DIPB = cfg[4]; }
-  else if (m == 3) { CFG_DIPA = cfg[5]; CFG_DIPB = cfg[6]; }
+  else if (m == 3 || m == 7) { CFG_DIPA = cfg[5]; CFG_DIPB = cfg[6]; }
 }
 
 // busca ARCCFG.BIN en la raiz; deja cfg_lba (0 si no esta)

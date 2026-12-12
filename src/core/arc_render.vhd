@@ -68,6 +68,8 @@ entity arc_render is
     snp_a    : in  std_logic_vector(11 downto 0);
     snp_d    : in  std_logic_vector(7 downto 0);
     gfxbank  : in  std_logic;
+    mc_mode  : in  std_logic;   -- '1' = Moon Cresta (extension de graficos de Galaxian)
+    mc_gbk   : in  std_logic_vector(2 downto 0);   -- bancos de graficos de Moon Cresta (A000-A002)
     spr_en   : in  std_logic;   -- '0' = sin sprites (menu)
     gal_mode : in  std_logic;   -- '1' = hardware Galaxian (maquina 3)
     disp     : in  std_logic_vector(1 downto 0);   -- modo de imagen: 0 = x1,5 vertical, 1 = x1, 2/3 = x2 para monitor girado
@@ -75,9 +77,14 @@ entity arc_render is
     palbank  : in  std_logic;
     -- carga de las RAMs de graficos y PROMs (dominio del core)
     ld_we    : in  std_logic;
-    ld_tgt   : in  std_logic_vector(1 downto 0);   -- 1 tiles, 2 sprites, 3 PROMs
+    ld_tgt   : in  std_logic_vector(1 downto 0);   -- 3 PROMs (1 y 2 ya no se usan: tiles y sprites van por la PSRAM)
     ld_a     : in  std_logic_vector(15 downto 0);
     ld_d     : in  std_logic_vector(7 downto 0);
+    -- lectura de graficos de la PSRAM (dominio de pixel; peticion y ack por toggle)
+    gfx_req  : out std_logic;
+    gfx_a    : out std_logic_vector(21 downto 0);   -- direccion de byte (par)
+    gfx_ack  : in  std_logic;
+    gfx_d    : in  std_logic_vector(15 downto 0);
     -- dominio de pixel (27 MHz)
     clk_pix  : in  std_logic;
     out_r    : out std_logic_vector(7 downto 0);
@@ -136,6 +143,12 @@ architecture RTL of arc_render is
   -- bancos sincronizados al dominio de pixel
   signal bank_s1, bank_s2 : std_logic_vector(2 downto 0) := (others => '0');
   signal gfx_b, ct_b, pal_b : std_logic;
+  signal mc_s1, mc_s2 : std_logic := '0';
+  signal mg_s1, mg_s2 : std_logic_vector(2 downto 0) := (others => '0');
+  signal tx_code : std_logic_vector(7 downto 0);
+  signal tx_bank : std_logic;
+  signal sx_code : std_logic_vector(5 downto 0);
+  signal sx_bank : std_logic;
 
   -- ------------------------------------------------------------------
   -- Memoria de video propia
@@ -182,22 +195,63 @@ architecture RTL of arc_render is
   signal t1_gc   : std_logic_vector(2 downto 0) := (others => '0');
   signal t2_gc   : std_logic_vector(2 downto 0) := (others => '0');
   signal t1_addr : unsigned(9 downto 0) := (others => '0');
-  signal t1_xx   : unsigned(2 downto 0) := (others => '0');
-  signal t1_yy   : unsigned(2 downto 0) := (others => '0');
   signal t1_y    : unsigned(7 downto 0) := (others => '0');
   signal t1_win, t1_de, t1_hs, t1_vs : std_logic := '0';
 
   signal vram_q, cram_q : std_logic_vector(7 downto 0) := (others => '0');
 
-  signal t2_xx   : unsigned(2 downto 0) := (others => '0');
-  signal t2_yy   : unsigned(2 downto 0) := (others => '0');
   signal t2_y    : unsigned(7 downto 0) := (others => '0');
   signal t2_win, t2_de, t2_hs, t2_vs : std_logic := '0';
 
-  signal rom5e_a : std_logic_vector(12 downto 0);
-  signal rom5e_q : std_logic_vector(7 downto 0);
+  -- buffer de linea de tiles (PSRAM): 2 bancos x 64 palabras de 16 bits (8 pixeles x 2 bits)
+  type tbuf_t is array (0 to 127) of std_logic_vector(15 downto 0);
+  signal tbuf    : tbuf_t;
+  signal tb_we   : std_logic := '0';
+  signal tb_wa   : unsigned(6 downto 0) := (others => '0');
+  signal tb_wd   : std_logic_vector(15 downto 0) := (others => '0');
+  signal tb_ra   : unsigned(6 downto 0) := (others => '0');
+  signal tw_q    : std_logic_vector(15 downto 0) := (others => '0');
+  signal t1_j    : unsigned(5 downto 0) := (others => '0');
+  signal t1_sel  : unsigned(2 downto 0) := (others => '0');
+  signal t2_sel  : unsigned(2 downto 0) := (others => '0');
+  signal tbk     : std_logic := '0';          -- banco de tiles en escritura (el otro se muestra)
 
-  signal t3_xx   : unsigned(1 downto 0) := (others => '0');
+  -- motor de lectura de graficos (PSRAM): un solo acceso en curso
+  signal gf_req_t : std_logic := '0';
+  signal gf_a_r   : std_logic_vector(21 downto 0) := (others => '0');
+  signal gf_ack_s : std_logic_vector(2 downto 0) := (others => '0');
+  signal gf_busy  : std_logic := '0';
+  signal gf_done_t, gf_done_s : std_logic := '0';   -- fin de la lectura pedida por la prelectura de tiles / por los sprites
+  signal gf_who   : std_logic := '0';
+  signal t_srv, s_srv : std_logic := '0';
+  signal gf_q     : std_logic_vector(15 downto 0) := (others => '0');
+  signal tf_req, sf_req : std_logic := '0';          -- peticiones (nivel): se mantienen hasta su gf_done
+  signal tf_adr, sf_adr : std_logic_vector(21 downto 0) := (others => '0');
+  attribute syn_preserve of gf_ack_s : signal is true;
+
+  -- prelectura de tiles de la linea siguiente
+  type tf_t is (TF_IDLE, TF_AD0, TF_W1, TF_Q, TF_WT);
+  signal tf_st   : tf_t := TF_IDLE;
+  signal tf_busy : std_logic := '0';
+  signal tf_row  : std_logic := '0';
+  signal tf_x    : unsigned(8 downto 0) := (others => '0');
+  signal tf_j    : integer range 0 to 63 := 0;
+  signal tf_n    : integer range 0 to 63 := 0;
+  signal tf_va   : unsigned(9 downto 0) := (others => '0');
+  signal tf_idx  : unsigned(5 downto 0) := (others => '0');
+  signal tf_sel  : unsigned(2 downto 0) := (others => '0');
+  signal cur_idx : unsigned(5 downto 0) := (others => '0');
+  -- ultima palabra leida: si el hueco siguiente es el mismo tile (codigo, columna/fila) no se vuelve a pedir
+  signal tf_pk   : std_logic_vector(11 downto 0) := (others => '0');
+  signal tf_pw   : std_logic_vector(15 downto 0) := (others => '0');
+  signal tf_pv   : std_logic := '0';
+  -- Galaxian por columnas: scroll y color de la columna, fijados al empezar la prelectura (un banco cada uno);
+  -- la etapa de pixel usa los del banco que muestra, no los vivos (la CPU los cambia a mitad de cuadro)
+  signal tf_scr  : unsigned(7 downto 0) := (others => '0');
+  signal scr_l0, scr_l1 : unsigned(7 downto 0) := (others => '0');
+  signal gc_l0, gc_l1   : std_logic_vector(2 downto 0) := (others => '0');
+
+  signal t3_pixr : std_logic_vector(1 downto 0) := "00";
   signal t3_col  : std_logic_vector(4 downto 0) := (others => '0');
   signal t3_win, t3_de, t3_hs, t3_vs : std_logic := '0';
 
@@ -236,11 +290,21 @@ architecture RTL of arc_render is
   signal t4_scol  : std_logic_vector(5 downto 0) := (others => '0');
 
   -- constructor de columna
-  type bstate_t is (B_IDLE, B_CLEAR, B_STAR, B_BUL, B_SPR);
+  type bstate_t is (B_IDLE, B_CLEAR, B_STAR, B_BUL, B_SCHK, B_SF0, B_SF1A, B_SF1, B_SPR);
   signal bst      : bstate_t := B_IDLE;
   signal b_bank   : std_logic := '0';
   signal b_x      : integer range -1024 to 1023 := 0;   -- x nativa a construir
   signal b_cnt    : unsigned(7 downto 0) := (others => '0');
+  signal ovc : integer := 0;
+  type pf_t is (PF_OFF, PF_CHK, PF_W0, PF_A1, PF_W1, PF_DONE);
+  signal pfst    : pf_t := PF_OFF;
+  signal pf_act  : std_logic := '0';
+  signal pf_s    : integer range 0 to 7 := 0;
+  signal pf_w    : std_logic := '1';
+  signal sidx    : integer range 0 to 7 := 0;
+  signal phit    : std_logic_vector(7 downto 0) := (others => '0');
+  type pword_t is array (0 to 7) of std_logic_vector(31 downto 0);
+  signal pword   : pword_t := (others => (others => '0'));
   signal b_s      : integer range 0 to 7 := 7;
   signal b_ly     : integer range 0 to 31 := 0;
   -- etapa de lectura de ROM
@@ -256,18 +320,18 @@ architecture RTL of arc_render is
   signal b_hi     : std_logic := '0';
   signal rowm     : std_logic := '0';
   signal t1_x9, t2_x9 : unsigned(8 downto 0) := (others => '0');
-  signal b2_xx    : unsigned(1 downto 0) := (others => '0');
+  signal b2_pix   : std_logic_vector(1 downto 0) := (others => '0');
+  signal sw       : std_logic_vector(31 downto 0) := (others => '0');   -- linea del sprite (16 pixeles x 2 bits)
+  signal sf_key   : integer range 0 to 15 := 0;
   signal b2_col   : std_logic_vector(4 downto 0) := (others => '0');
   signal b2_bank  : std_logic := '0';
-  signal rom5f_a  : std_logic_vector(12 downto 0) := (others => '0');
   -- etapa 3: alineada con rom5f_q (rom5f_a es registro y la ROM registra
   -- otra vez: el dato llega 2 ciclos despues de B_SPR)
   signal b3_val   : std_logic := '0';
   signal b3_y     : unsigned(8 downto 0) := (others => '0');
-  signal b3_xx    : unsigned(1 downto 0) := (others => '0');
+  signal b3_pix   : std_logic_vector(1 downto 0) := (others => '0');
   signal b3_col   : std_logic_vector(4 downto 0) := (others => '0');
   signal b3_bank  : std_logic := '0';
-  signal rom5f_q  : std_logic_vector(7 downto 0);
   signal lut_s_a  : std_logic_vector(7 downto 0);
   signal lut_s_q  : std_logic_vector(7 downto 0);
 
@@ -278,6 +342,23 @@ architecture RTL of arc_render is
   begin
     k := 3 - to_integer(xx);
     return b(4 + k) & b(k);
+  end function;
+
+  -- pixel i (2 bits) de una palabra de graficos
+  function pickpx (w : std_logic_vector; i : integer) return std_logic_vector is
+    variable u : unsigned(w'length - 1 downto 0);
+  begin
+    u := shift_right(unsigned(w), 2 * i);
+    return std_logic_vector(u(1 downto 0));
+  end function;
+
+  -- direccion de byte en la PSRAM: pagina (1 tiles col, 2 tiles fila, 3 sprites col, 4 sprites fila)
+  function gaddr (pg : integer; w : std_logic_vector(11 downto 0)) return std_logic_vector is
+    variable r : std_logic_vector(21 downto 0) := (others => '0');
+  begin
+    r(18 downto 16) := std_logic_vector(to_unsigned(pg, 3));
+    r(12 downto 1)  := w;
+    return r;
   end function;
 
   -- resistencias del original: 1K / 470 / 220 ohm (rojo, verde) y 470/220 (azul)
@@ -328,13 +409,11 @@ architecture RTL of arc_render is
 
   -- destinos de la carga: 1 tiles, 2 sprites, 3 PROMs (0-255 lookup,
   -- 256-511 ondas (audio), 512-543 paleta)
-  signal w_tile, w_spr, w_lut, w_pal : std_logic;
+  signal w_lut, w_pal : std_logic;
 
 begin
 
   gal <= gal_s(1);
-  w_tile <= ld_we when ld_tgt = "01" else '0';
-  w_spr  <= ld_we when ld_tgt = "10" else '0';
   w_lut  <= ld_we when ld_tgt = "11" and ld_a(9 downto 8) = "00" else '0';
   w_pal  <= ld_we when ld_tgt = "11" and ld_a(9 downto 5) = "10000" else '0';
 
@@ -385,9 +464,17 @@ begin
     if rising_edge(clk_pix) then
       bank_s1 <= gfxbank & ctbank & palbank;
       bank_s2 <= bank_s1;
+      mc_s1 <= mc_mode; mc_s2 <= mc_s1;
+      mg_s1 <= mc_gbk;  mg_s2 <= mg_s1;
     end if;
   end process;
   gfx_b <= bank_s2(2);
+  -- Moon Cresta: los tiles 0x80-0xBF y los sprites 0x20-0x2F pasan a la segunda tanda de graficos si A002 = 1;
+  -- A000/A001 eligen el cuarto (verificado contra MAME 0.289)
+  tx_bank <= '1' when (mc_s2 = '1' and vram_q(7 downto 6) = "10" and mg_s2(2) = '1') else gfx_b;
+  tx_code <= (mg_s2(1) & mg_s2(0) & vram_q(5 downto 0)) when (mc_s2 = '1' and vram_q(7 downto 6) = "10" and mg_s2(2) = '1') else vram_q;
+  sx_bank <= '1' when (mc_s2 = '1' and sp_code(5 downto 4) = "10" and mg_s2(2) = '1') else gfx_b;
+  sx_code <= (mg_s2(1) & mg_s2(0) & sp_code(3 downto 0)) when (mc_s2 = '1' and sp_code(5 downto 4) = "10" and mg_s2(2) = '1') else sp_code;
   ct_b  <= bank_s2(1);
   pal_b <= bank_s2(0);
 
@@ -397,7 +484,7 @@ begin
       if (ev_we = '1') and (ev_xy = '0') and (ev_a(11 downto 10) = "00") then
         vram(to_integer(unsigned(ev_a(9 downto 0)))) <= ev_d;
       end if;
-      vram_q <= vram(to_integer(t1_addr));
+      vram_q <= vram(to_integer(tf_va));
     end if;
   end process;
 
@@ -546,16 +633,28 @@ begin
     variable y16, scr : unsigned(7 downto 0);
   begin
     if rising_edge(clk_pix) then
-      t1_xx <= a_x(2 downto 0);
       t1_y  <= a_y;
       t1_x9 <= a_x;
       if gal = '1' then
         -- Galaxian: mapa de 32 x 32 tiles, scroll vertical por columna, visible desde la fila 2
-        scr  := unsigned(gscr(to_integer(a_x(7 downto 3))));
+        if disp_s(3) = '0' then
+          -- el banco que se muestra es el que NO se escribe (tbk)
+          if tbk = '0' then scr := scr_l1; t1_gc <= gc_l1;
+          else              scr := scr_l0; t1_gc <= gc_l0;
+          end if;
+        else
+          scr  := unsigned(gscr(to_integer(a_x(7 downto 3))));
+          t1_gc <= gcol(to_integer(a_x(7 downto 3)))(2 downto 0);
+        end if;
         y16  := a_y + to_unsigned(16, 8) + scr;
         t1_addr <= y16(7 downto 3) & a_x(7 downto 3);
-        t1_yy   <= y16(2 downto 0);
-        t1_gc   <= gcol(to_integer(a_x(7 downto 3)))(2 downto 0);
+        if disp_s(3) = '0' then
+          t1_j   <= "0" & y16(7 downto 3);
+          t1_sel <= y16(2 downto 0);
+        else
+          t1_j   <= a_x(8 downto 3);
+          t1_sel <= a_x(2 downto 0);
+        end if;
         t1_win  <= a_win and not a_x(8);
       else
         tc := to_integer(a_x) / 8;
@@ -567,32 +666,36 @@ begin
         else
           t1_addr <= to_unsigned(vr * 32 + (tc - 2), 10);
         end if;
-        t1_yy  <= a_y(2 downto 0);
+        if disp_s(3) = '0' then
+          t1_j   <= "0" & a_y(7 downto 3);
+          t1_sel <= a_y(2 downto 0);
+        else
+          t1_j   <= a_x(8 downto 3);
+          t1_sel <= a_x(2 downto 0);
+        end if;
         t1_win <= a_win;
       end if;
       t1_de <= a_de; t1_hs <= a_hs; t1_vs <= a_vs;
     end if;
   end process;
 
+  -- T1: el buffer de linea se lee con el indice de T1 (dato registrado en T2)
+  tb_ra <= (not tbk) & t1_j;
+
   -- buffer de sprites: la direccion se presenta en T2 (y de T2) y la RAM
   -- entrega el dato registrado durante T3, junto al pixel de tile.
   sb_ra <= (not b_bank) & t2_x9 when disp_s(3) = '1' else (not b_bank) & '0' & t2_y;   -- banco que NO se esta construyendo
 
-  -- T2: codigo de tile -> direccion de ROM 5E (dato durante T3)
-  rom5e_a <= gfx_b & vram_q & std_logic_vector(not t2_xx(2) & t2_yy);
-
-  u_rom5e : entity work.ARC_ROM_TILE
-    port map (CLK => clk_pix, ENA => '1', ADDR => rom5e_a, DATA => rom5e_q,
-              WCLK => clk_core, WE => w_tile, WADDR => ld_a(12 downto 0), WDATA => ld_d);
+  -- T2: palabra de la linea de tiles (de la PSRAM) -> pixel
 
   p_t2 : process(clk_pix)
   begin
     if rising_edge(clk_pix) then
-      t2_xx  <= t1_xx;  t2_yy <= t1_yy; t2_y <= t1_y; t2_x9 <= t1_x9;
+      t2_sel <= t1_sel; t2_y <= t1_y; t2_x9 <= t1_x9;
       t2_win <= t1_win; t2_de <= t1_de; t2_hs <= t1_hs; t2_vs <= t1_vs;
 
       t2_gc  <= t1_gc;
-      t3_xx  <= t2_xx(1 downto 0);
+      t3_pixr <= pickpx(tw_q, to_integer(t2_sel));
       if gal = '1' then
         t3_col <= "00" & t2_gc;
       else
@@ -603,7 +706,7 @@ begin
   end process;
 
   -- T3: pixel de tile + PROM 4A, mezcla con sprite
-  t3_pix  <= pix2(rom5e_q, t3_xx);
+  t3_pix  <= t3_pixr;
   lut_t_a <= ct_b & t3_col & t3_pix;
 
   u_lut_t : entity work.ARC_ROM_LUT
@@ -677,8 +780,207 @@ begin
   end process;
 
   -- ##################################################################
+  -- BUFFER DE LINEA DE TILES + MOTOR DE LECTURA DE GRAFICOS (PSRAM)
+  -- ##################################################################
+  p_tbuf : process(clk_pix)
+  begin
+    if rising_edge(clk_pix) then
+      if tb_we = '1' then
+        tbuf(to_integer(tb_wa)) <= tb_wd;
+      end if;
+      tw_q <= tbuf(to_integer(tb_ra));
+    end if;
+  end process;
+
+  -- una lectura de palabra a la vez. Cada consumidor levanta su peticion (tf_req / sf_req) y la mantiene hasta
+  -- recibir su pulso gf_done_t / gf_done_s; el motor sirve primero los tiles y se alternan palabra a palabra.
+  p_gfx : process(clk_pix)
+  begin
+    if rising_edge(clk_pix) then
+      gf_done_t <= '0';
+      gf_done_s <= '0';
+      gf_ack_s  <= gf_ack_s(1 downto 0) & gfx_ack;
+      if tf_req = '0' then t_srv <= '0'; end if;
+      if sf_req = '0' then s_srv <= '0'; end if;
+      if gf_busy = '1' then
+        if gf_ack_s(2) /= gf_ack_s(1) then
+          gf_busy <= '0';
+          gf_q    <= gfx_d;
+          if gf_who = '0' then gf_done_t <= '1'; else gf_done_s <= '1'; end if;
+        end if;
+      elsif (tf_req = '1') and (t_srv = '0') then
+        gf_a_r <= tf_adr; gf_req_t <= not gf_req_t; gf_busy <= '1'; gf_who <= '0'; t_srv <= '1';
+      elsif (sf_req = '1') and (s_srv = '0') then
+        gf_a_r <= sf_adr; gf_req_t <= not gf_req_t; gf_busy <= '1'; gf_who <= '1'; s_srv <= '1';
+      end if;
+    end if;
+  end process;
+  gfx_req <= gf_req_t;
+  gfx_a   <= gf_a_r;
+
+  -- Prelectura de la linea siguiente (la que construye el banco tbk, ver p_build):
+  --   columna (modos 0/1): la linea HDMI es la columna nativa tf_x; una palabra por tile de
+  --     la columna (8 pixeles verticales); indice = fila de tile.
+  --   fila (modos 2/3): la linea HDMI es la fila nativa tf_x; una palabra por tile de la fila
+  --     (8 pixeles horizontales); indice = columna de tile.
+  tf_busy <= '0' when tf_st = TF_IDLE else '1';
+
+  p_tf : process(clk_pix)
+    variable tc, vr, r, j : integer;
+    variable y16, scr : unsigned(7 downto 0);
+    variable va  : integer;
+    variable ix  : integer;
+    variable sl  : unsigned(2 downto 0);
+    variable ok  : boolean;
+    variable n   : integer;
+    variable mpg : integer;
+    variable pk  : std_logic_vector(11 downto 0);
+
+    function vmap (tcv, vrv : integer) return integer is
+    begin
+      if tcv < 2 then
+        return 16#3C0# + tcv * 32 + vrv;
+      elsif tcv >= 34 then
+        return (tcv - 34) * 32 + vrv;
+      else
+        return vrv * 32 + (tcv - 2);
+      end if;
+    end function;
+  begin
+    if rising_edge(clk_pix) then
+      tb_we <= '0';
+      if h = 0 then tbk <= not tbk; end if;
+      -- synthesis translate_off
+      if h = 0 and tf_st /= TF_IDLE then report "OVERRUN tiles" severity warning; end if;
+      if h = 0 and bst /= B_IDLE then report "OVERRUN sprites bst=" & bstate_t'image(bst) & " s=" & integer'image(b_s) & " cnt=" & integer'image(to_integer(b_cnt)) & " tf=" & tf_t'image(tf_st) & " gfb=" & std_logic'image(gf_busy) severity warning; end if;
+      if h = 0 then ovc <= 0; elsif bst /= B_IDLE or ovc > 0 then ovc <= ovc + 1; end if;
+      if bst = B_IDLE and ovc > 0 and h < 100 and h > 0 then report "LATE by " & integer'image(ovc) severity warning; ovc <= 0; end if;
+      -- synthesis translate_on
+      if spr_s(1) = '0' then mpg := 4; else mpg := 0; end if;
+
+      -- direccion de VRAM, indice y seleccion de palabra del hueco j (se calculan a la vez)
+      j := tf_j;
+      if tf_st = TF_AD0 or tf_st = TF_Q then
+        if tf_st = TF_Q then j := tf_j + 1; end if;
+        if tf_row = '0' then
+          tc := to_integer(tf_x(8 downto 3));
+          sl := tf_x(2 downto 0);
+          if gal = '1' then
+            y16 := to_unsigned(16, 8) + tf_scr;
+            r   := (to_integer(y16(7 downto 3)) + j) mod 32;
+            va  := r * 32 + (tc mod 32);
+            ix  := r;
+          else
+            va  := vmap(tc, j + 2);
+            ix  := j;
+          end if;
+        else
+          if gal = '1' then
+            scr := unsigned(gscr(j mod 32));
+            y16 := tf_x(7 downto 0) + to_unsigned(16, 8) + scr;
+            va  := to_integer(y16(7 downto 3)) * 32 + (j mod 32);
+            sl  := y16(2 downto 0);
+          else
+            va  := vmap(j, to_integer(tf_x(7 downto 3)) + 2);
+            sl  := tf_x(2 downto 0);
+          end if;
+          ix := j;
+        end if;
+        tf_va  <= to_unsigned(va mod 1024, 10);
+        tf_idx <= to_unsigned(ix mod 64, 6);
+        tf_sel <= sl;
+      end if;
+
+      case tf_st is
+        when TF_IDLE =>
+          if h = 12 then
+            tf_row <= disp_s(3);
+            tf_x   <= to_unsigned(bx_c mod 512, 9);
+            if (gal = '1') and (disp_s(3) = '0') and (bx_c >= 0) and (bx_c < 256) then
+              tf_scr <= unsigned(gscr(bx_c / 8));
+              if tbk = '0' then
+                scr_l0 <= unsigned(gscr(bx_c / 8));
+                gc_l0  <= gcol(bx_c / 8)(2 downto 0);
+              else
+                scr_l1 <= unsigned(gscr(bx_c / 8));
+                gc_l1  <= gcol(bx_c / 8)(2 downto 0);
+              end if;
+            end if;
+            ok := false;
+            if disp_s(3) = '0' then
+              ok := (bx_c >= 0) and (bx_c < 288) and not ((gal = '1') and (bx_c >= 256));
+              if gal = '1' then n := 29; else n := 28; end if;
+            else
+              ok := (bx_c >= 0) and (bx_c < 224);
+              if gal = '1' then n := 32; else n := 36; end if;
+            end if;
+            if ok then
+              tf_n  <= n;
+              tf_j  <= 0;
+              tf_pv <= '0';
+              tf_st <= TF_AD0;
+            end if;
+          end if;
+
+        when TF_AD0 =>
+          tf_st <= TF_W1;
+
+        when TF_W1 =>
+          tf_st <= TF_Q;
+
+        when TF_Q =>
+          -- vram_q = codigo del hueco tf_j; tf_va/idx/sel ya apuntan al hueco siguiente (se calcula arriba)
+          cur_idx <= tf_idx;
+          if tf_row = '0' then pk := tx_bank & tx_code & std_logic_vector(tf_x(2 downto 0));
+          else                 pk := tx_bank & tx_code & std_logic_vector(tf_sel);
+          end if;
+          tf_pk <= pk;
+          -- el menu (spr_en = 0) tiene su propia fuente en las paginas 5 y 6: no se pisa al cargar un juego
+          if tf_row = '0' then
+            tf_adr <= gaddr(1 + mpg, tx_bank & tx_code & std_logic_vector(tf_x(2 downto 0)));
+          else
+            tf_adr <= gaddr(2 + mpg, tx_bank & tx_code & std_logic_vector(tf_sel));
+          end if;
+          if (tf_pv = '1') and (pk = tf_pk) then
+            -- mismo tile que el hueco anterior: se copia la palabra
+            tb_we <= '1';
+            tb_wa <= tbk & tf_idx;
+            tb_wd <= tf_pw;
+            if tf_j = tf_n - 1 then
+              tf_st <= TF_IDLE;
+            else
+              tf_j  <= tf_j + 1;
+              tf_st <= TF_W1;
+            end if;
+          else
+            tf_req <= '1';
+            tf_st  <= TF_WT;
+          end if;
+
+        when TF_WT =>
+          if gf_done_t = '1' then
+            tf_req <= '0';
+            tb_we <= '1';
+            tb_wa <= tbk & cur_idx;
+            tb_wd <= gf_q;
+            tf_pw <= gf_q;
+            tf_pv <= '1';
+            if tf_j = tf_n - 1 then
+              tf_st <= TF_IDLE;
+            else
+              tf_j  <= tf_j + 1;
+              tf_st <= TF_Q;
+            end if;
+          end if;
+      end case;
+    end if;
+  end process;
+
+  -- ##################################################################
   -- BUFFER DE SPRITES
   -- ##################################################################
+  sidx <= pf_s when pf_act = '1' else b_s;
+
   p_sbuf : process(clk_pix)
   begin
     if rising_edge(clk_pix) then
@@ -723,8 +1025,11 @@ begin
     variable code6  : std_logic_vector(5 downto 0);
     variable colv   : std_logic_vector(4 downto 0);
     variable fx, fy : boolean;
-    variable lxf, lyf, xb, yb, xn, lastly : integer;
+    variable lxf, lyf, xn, lastly : integer;
     variable hit    : boolean;
+    variable lhit   : boolean;
+    variable key    : integer;
+    variable pg     : integer;
     variable sumv   : unsigned(17 downto 0);
   begin
     if rising_edge(clk_pix) then
@@ -735,34 +1040,108 @@ begin
 
       -- parametros del sprite b_s (registro; B_SPR espera un ciclo tras cambiar b_s)
       if gal = '1' then
-        a0 := gspr(4 * b_s + 1);
+        a0 := gspr(4 * sidx + 1);
         sp_fx   <= a0(6); sp_fy <= a0(7);
         sp_code <= a0(5 downto 0);
-        sp_col  <= "00" & gspr(4 * b_s + 2)(2 downto 0);
-        sp_sxs  <= (to_integer(unsigned(gspr(4 * b_s + 3))) + 1) mod 256;
-        if b_s < 3 then
-          sp_y0 <= ((240 - to_integer(unsigned(gspr(4 * b_s))) + 1) mod 256) - 16;
+        sp_col  <= "00" & gspr(4 * sidx + 2)(2 downto 0);
+        sp_sxs  <= (to_integer(unsigned(gspr(4 * sidx + 3))) + 1) mod 256;
+        if sidx < 3 then
+          sp_y0 <= ((240 - to_integer(unsigned(gspr(4 * sidx))) + 1) mod 256) - 16;
         else
-          sp_y0 <= ((240 - to_integer(unsigned(gspr(4 * b_s)))) mod 256) - 16;
+          sp_y0 <= ((240 - to_integer(unsigned(gspr(4 * sidx)))) mod 256) - 16;
         end if;
       else
-        a0 := attr(2 * b_s);
+        a0 := attr(2 * sidx);
         sp_fx   <= a0(0); sp_fy <= a0(1);
         sp_code <= a0(7 downto 2);
-        sp_col  <= attr(2 * b_s + 1)(4 downto 0);
-        sp_sxs  <= SXC - to_integer(unsigned(xy(2 * b_s + 1)));
-        if b_s <= 2 then
-          sp_y0 <= to_integer(unsigned(xy(2 * b_s))) - SYC + 1;
+        sp_col  <= attr(2 * sidx + 1)(4 downto 0);
+        sp_sxs  <= SXC - to_integer(unsigned(xy(2 * sidx + 1)));
+        if sidx <= 2 then
+          sp_y0 <= to_integer(unsigned(xy(2 * sidx))) - SYC + 1;
         else
-          sp_y0 <= to_integer(unsigned(xy(2 * b_s))) - SYC;
+          sp_y0 <= to_integer(unsigned(xy(2 * sidx))) - SYC;
         end if;
       end if;
+
+      -- prelectura de las lineas de sprite (en paralelo con el borrado del banco)
+      case pfst is
+        when PF_CHK =>
+          if pf_w = '1' then
+            pf_w <= '0';
+          else
+            sxs := sp_sxs;
+            if gal = '1' then
+              if rowm = '1' then
+                ly := b_x - sp_y0;
+                lhit := (ly >= 0) and (ly <= 15) and (b_x >= 0) and (b_x < 224);
+                if sp_fy = '1' then key := 15 - ly; else key := ly; end if;
+              else
+                lx := b_x - sxs;
+                lhit := (b_x >= 17) and (b_x < 256) and (lx >= 0) and (lx <= 15);
+                if sp_fx = '1' then key := 15 - lx; else key := lx; end if;
+              end if;
+            else
+              if rowm = '1' then
+                ly := b_x - sp_y0;
+                lhit := (ly >= 0) and (ly <= 15) and (b_x >= 0) and (b_x < 224) and (spr_s(1) = '1');
+                if sp_fy = '1' then key := 15 - ly; else key := ly; end if;
+              else
+                lx := b_x - sxs;
+                if (lx < 0) or (lx > 15) then
+                  lx := lx + 256;
+                end if;
+                lhit := (b_x >= SXC - 256) and (b_x < SXC) and (lx >= 0) and (lx <= 15) and (spr_s(1) = '1');
+                if sp_fx = '1' then key := 15 - lx; else key := lx; end if;
+              end if;
+            end if;
+            if not lhit then
+              phit(pf_s) <= '0';
+              if (gal = '1' and pf_s = 0) or (gal = '0' and pf_s = 1) then
+                pfst <= PF_DONE; pf_act <= '0';
+              else
+                pf_s <= pf_s - 1; pf_w <= '1';
+              end if;
+            else
+              phit(pf_s) <= '1';
+              if key < 0 then key := 0; end if;
+              if key > 15 then key := 15; end if;
+              sf_key <= key;
+              if rowm = '1' then pg := 4; else pg := 3; end if;
+              sf_adr <= gaddr(pg, sx_bank & sx_code & std_logic_vector(to_unsigned(key, 4)) & "0");
+              sf_req <= '1';
+              pfst   <= PF_W0;
+            end if;
+          end if;
+        when PF_W0 =>
+          if gf_done_s = '1' then
+            pword(pf_s)(15 downto 0) <= gf_q;
+            sf_req <= '0';
+            pfst   <= PF_A1;
+          end if;
+        when PF_A1 =>
+          if rowm = '1' then pg := 4; else pg := 3; end if;
+          sf_adr <= gaddr(pg, sx_bank & sx_code & std_logic_vector(to_unsigned(sf_key, 4)) & "1");
+          sf_req <= '1';
+          pfst   <= PF_W1;
+        when PF_W1 =>
+          if gf_done_s = '1' then
+            pword(pf_s)(31 downto 16) <= gf_q;
+            sf_req <= '0';
+            if (gal = '1' and pf_s = 0) or (gal = '0' and pf_s = 1) then
+              pfst <= PF_DONE; pf_act <= '0';
+            else
+              pf_s <= pf_s - 1; pf_w <= '1'; pfst <= PF_CHK;
+            end if;
+          end if;
+        when others => null;
+      end case;
 
       case bst is
         when B_IDLE =>
           if h = 0 then
             b_bank <= not b_bank;      -- el banco recien construido pasa a mostrarse
             rowm <= disp_s(3);
+            pfst <= PF_OFF; pf_act <= '0';
             b_hi <= '0';
             b_cnt  <= (others => '0');
             bst    <= B_CLEAR;
@@ -773,27 +1152,31 @@ begin
           sb_wa <= b_bank & b_hi & b_cnt;
           sb_wd <= (others => '0');
           b_cnt <= b_cnt + 1;
+          if b_cnt = 40 and b_hi = '0' then
+            b_x <= bx_c;
+            pfst <= PF_CHK; pf_act <= '1'; pf_w <= '1';
+            if gal = '1' then pf_s <= 7; else pf_s <= 6; end if;
+          end if;
           if rowm = '1' and b_hi = '0' and b_cnt = 255 then
             b_hi <= '1';
           end if;
-          if (rowm = '0' and b_cnt = 255) or (rowm = '1' and b_hi = '1' and b_cnt = 31) then
+          if (rowm = '0' and b_cnt = 223) or (rowm = '1' and b_hi = '1' and b_cnt = 31) then
             b_hi <= '0';
             b_cnt <= (others => '0');
-            b_x <= bx_c;
             b_ly <= 0;
             if gal = '1' then
               bst <= B_STAR;
             else
               b_s <= 6;
               b_w <= '1';
-              bst <= B_SPR;
+              bst <= B_SCHK;
             end if;
           end if;
 
         when B_STAR =>
           -- 252 estrellas (la ROM las lee una por ciclo; la escritura va en la etapa 2)
           b_cnt <= b_cnt + 1;
-          if b_cnt = 255 then
+          if b_cnt = 251 or stars_on = '0' then
             b_s <= 0;
             bst <= B_BUL;
           end if;
@@ -821,11 +1204,35 @@ begin
             b_ly <= 0;
             if b_s = 7 then
               b_w <= '1';
-              bst  <= B_SPR;
+              bst  <= B_SCHK;
             else
               b_s <= b_s + 1;
             end if;
           end if;
+
+        when B_SCHK =>
+          -- los datos del sprite b_s ya los trajo la prelectura (pfst) durante el borrado
+          if pfst /= PF_DONE then
+            b_w <= '1';
+          elsif b_w = '1' then
+            b_w <= '0';
+          else
+            if phit(b_s) = '0' then
+              b_w <= '1';
+              if (gal = '1' and b_s = 0) or (gal = '0' and b_s = 1) then
+                bst <= B_IDLE;
+              else
+                b_s <= b_s - 1;
+              end if;
+            else
+              sw   <= pword(b_s);
+              b_ly <= 0;
+              bst  <= B_SPR;
+            end if;
+          end if;
+
+        when B_SF0 | B_SF1A | B_SF1 =>
+          bst <= B_IDLE;
 
         when B_SPR =>
           fx := sp_fx = '1';
@@ -868,37 +1275,31 @@ begin
                      (ys >= 0) and (ys < 224) and (spr_s(1) = '1');
             end if;
           end if;
-          if b_w = '1' then hit := false; end if;
           if fx then lxf := 15 - lx; else lxf := lx; end if;
           if fy then lyf := 15 - ly; else lyf := ly; end if;
           if hit then
-            case lxf / 4 is
-              when 0      => xb := 8;
-              when 1      => xb := 16;
-              when 2      => xb := 24;
-              when others => xb := 0;
-            end case;
-            if lyf < 8 then yb := lyf; else yb := lyf + 24; end if;
-            rom5f_a <= gfx_b & code6 & std_logic_vector(to_unsigned(xb + yb, 6));
+            if rowm = '1' then
+              b2_pix <= pickpx(sw, lxf);
+            else
+              b2_pix <= pickpx(sw, lyf);
+            end if;
             b2_val  <= '1';
             if rowm = '1' then b2_y <= to_unsigned(xn, 9);
             else b2_y <= to_unsigned(ys, 9); end if;
-            b2_xx   <= to_unsigned(lxf mod 4, 2);
             b2_col  <= colv;
             b2_bank <= b_bank;
           end if;
 
-          if rowm = '1' and gal = '0' then lastly := 31; else lastly := 15; end if;
-          b_w <= '0';
-          if b_w = '1' then
-            null;
-          elsif b_ly = lastly then
+          -- la copia desplazada 256 (vuelta) solo se ve si el sprite esta junto al borde derecho
+          if rowm = '1' and gal = '0' and sxs >= SXC - 15 then lastly := 31; else lastly := 15; end if;
+          if b_ly = lastly then
             b_w <= '1';
             b_ly <= 0;
             if (gal = '1' and b_s = 0) or (gal = '0' and b_s = 1) then
               bst <= B_IDLE;
             else
               b_s <= b_s - 1;
+              bst <= B_SCHK;
             end if;
           else
             b_ly <= b_ly + 1;
@@ -908,7 +1309,7 @@ begin
       -- etapa 2: la ROM 5F registra rom5f_a; las etiquetas esperan un ciclo
       b3_val  <= b2_val;
       b3_y    <= b2_y;
-      b3_xx   <= b2_xx;
+      b3_pix  <= b2_pix;
       b3_col  <= b2_col;
       b3_bank <= b2_bank;
 
@@ -952,11 +1353,7 @@ begin
   u_stars : entity work.ARC_STARS
     port map (CLK => clk_pix, ADDR => std_logic_vector(b_cnt), DATA => st_q);
 
-  u_rom5f : entity work.ARC_ROM_SPR
-    port map (CLK => clk_pix, ENA => '1', ADDR => rom5f_a, DATA => rom5f_q,
-              WCLK => clk_core, WE => w_spr, WADDR => ld_a(12 downto 0), WDATA => ld_d);
-
-  lut_s_a <= ct_b & b3_col & pix2(rom5f_q, b3_xx);
+  lut_s_a <= ct_b & b3_col & b3_pix;
 
   u_lut_s : entity work.ARC_ROM_LUT
     port map (ADDR => lut_s_a, DATA => lut_s_q,

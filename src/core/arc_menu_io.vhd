@@ -9,11 +9,14 @@
 --       a PSRAM pendiente
 --   2 W direccion de destino (byte), parte baja      3 W parte alta
 --   4 W destino de la DMA y de las escrituras directas:
---       0 programa (PSRAM)  1 ROM de tiles  2 ROM de sprites
+--       0 PSRAM (programa y graficos de tiles/sprites; ver E)
 --       3 PROMs (0-255 lookup, 256-511 ondas, 512-543 paleta)
+--       (1 y 2 ya no se usan: los graficos van a la PSRAM)
 --   5 W copia 512 bytes de la SD al destino (la direccion avanza)
 --   6 W lanza la maquina din(1:0) (1 = Pac-Man/Ms. Pac-Man, 2 = Pengo)
---   7 W escribe din en el destino (RAM de gfx/PROMs) y avanza la direccion
+--   7 W escribe din en el destino (PSRAM o PROMs) y avanza la direccion
+--   E W pagina de la PSRAM (bits 21:16 de la direccion de byte): 0 programa (64 KB),
+--       1 tiles por columna, 2 tiles por fila, 3 sprites por columna, 4 sprites por fila
 --   A R ultimo byte recibido (completo) y envia otro 0xFF (lectura en rafaga)
 --   8 W modo de imagen (1:0)   9 W DIP A   C W DIP B   D W varios (1:0 = volumen)
 --   B R botones (activos en alto): 0 arriba, 1 abajo, 2 izquierda,
@@ -49,7 +52,7 @@ entity arc_menu_io is
     pw_busy    : in  std_logic;
     -- lanzar un juego
     launch     : out std_logic;
-    launch_m   : out std_logic_vector(1 downto 0);
+    launch_m   : out std_logic_vector(2 downto 0);
     -- configuracion (la escribe el menu; persiste mientras no haya reset)
     cfg_disp   : out std_logic_vector(1 downto 0);
     cfg_dip_a  : out std_logic_vector(7 downto 0);
@@ -67,6 +70,7 @@ architecture rtl of arc_menu_io is
   signal tx, lo, rx : std_logic_vector(7 downto 0) := x"FF";
   signal da   : unsigned(15 downto 0) := (others => '0');
   signal tgt  : std_logic_vector(1 downto 0) := "00";
+  signal pg   : std_logic_vector(5 downto 0) := (others => '0');
   signal dcnt : unsigned(8 downto 0) := (others => '0');
   signal sr   : std_logic_vector(7 downto 0) := x"FF";
   signal div  : unsigned(4 downto 0) := (others => '0');
@@ -105,10 +109,21 @@ begin
           when x"3" => da(15 downto 8) <= unsigned(din);
           when x"4" => tgt <= din(1 downto 0);
           when x"5" => dma <= '1'; dcnt <= (others => '0'); tx <= x"FF"; go <= '1';
-          when x"6" => launch <= '1'; launch_m <= din(1 downto 0);
+          when x"6" => launch <= '1'; launch_m <= din(2 downto 0);
           when x"7" =>
-            ld_d <= din; ld_a <= std_logic_vector(da); ld_tgt <= tgt;
-            we_r <= '1'; da <= da + 1;
+            if tgt = "00" then
+              if da(0) = '0' then lo <= din;
+              else
+                pw_a <= pg & std_logic_vector(da(15 downto 1)) & '0';
+                pw_d <= din & lo;
+                t <= not t;
+              end if;
+            else
+              ld_d <= din; ld_a <= std_logic_vector(da); ld_tgt <= tgt;
+              we_r <= '1';
+            end if;
+            da <= da + 1;
+          when x"E" => pg <= din(5 downto 0);
           when x"8" => c_disp <= din(1 downto 0);
           when x"9" => c_a <= din;
           when x"C" => c_b <= din;
@@ -122,7 +137,7 @@ begin
         if tgt = "00" then
           if dcnt(0) = '0' then lo <= rx;
           else
-            pw_a <= "000000" & std_logic_vector(da);
+            pw_a <= pg & std_logic_vector(da);
             pw_d <= rx & lo;
             t <= not t;
             da <= da + 2;
@@ -133,7 +148,7 @@ begin
         end if;
         if dcnt = 511 then dma <= '0'; else go <= '1'; end if;
       end if;
-      if reset = '1' then csn <= '1'; fast <= '0'; dma <= '0'; end if;
+      if reset = '1' then csn <= '1'; fast <= '0'; dma <= '0'; pg <= (others => '0'); end if;
     end if;
   end process;
   ld_we <= we_r;

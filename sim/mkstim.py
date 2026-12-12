@@ -1,10 +1,8 @@
 import random, sys
 random.seed(7)
+sys.path.insert(0, 'tools'); import gfxconv
 arc = open('sd/GALAXIAN.ARC', 'rb').read()
-tiles = arc[512 + 65536: 512 + 65536 + 8192]
-sprs = arc[512 + 65536 + 8192: 512 + 65536 + 16384]
-lut = arc[512 + 65536 + 16384: 512 + 65536 + 16384 + 256]
-prom = arc[512 + 65536 + 16384 + 512: 512 + 65536 + 16384 + 512 + 32]
+tiles, sprs, lut, _wave, prom = gfxconv.arc_gfx(arc)
 vram = bytes(random.randrange(0, 256) for _ in range(1024))
 obj = bytearray(256)
 for c in range(32):

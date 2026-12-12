@@ -8,9 +8,10 @@ for ln in open(sys.argv[1]):
     k, _, v = ln.strip().partition(' ')
     d[k] = v
 arc = open(sys.argv[2], 'rb').read()
-tiles = arc[512 + 65536: 512 + 65536 + 8192]
-sprs = arc[512 + 65536 + 8192: 512 + 65536 + 16384]
-prom = arc[512 + 65536 + 16384 + 512: 512 + 65536 + 16384 + 512 + 32]
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gfxconv
+tiles, sprs, _lut, _wave, prom = gfxconv.arc_gfx(arc)
 vram = bytes.fromhex(d['V'])
 obj = bytes.fromhex(d['C'])[:256]      # 0x5800-0x58FF llega como 0x400-0x4FF
 

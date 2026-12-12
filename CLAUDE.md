@@ -38,10 +38,8 @@ Base de código: `pengo_arcade` (es el superconjunto), con los prefijos `pengo`�
   `arc_render.vhd` mantiene su copia y dibuja ya girado a 720x480 a 27 MHz. Es el de
   Pengo: con los bancos a 0 (forzados en `arc.vhd` si no es Pengo) dibuja Pac-Man y
   el menú igual. Sin los 16/32 colores de Pac-Man distintos: la paleta es de RAM.
-- **Gráficos y PROMs en RAM** (`arc_gfxram.vhd`, mismos nombres que las ROMs de antes:
-  `ARC_ROM_TILE/SPR` 8 KB, `LUT` 256 B, `PAL` 32 B, `WAVE` 256 B), escritas por el bus
-  `ld_*` (dominio `clk` del core) y leídas en `clk_pix` / `clk`. Solo se escriben
-  al cargar, así que no hay sincronización.
+- **PROMs en RAM** (`arc_gfxram.vhd`: `ARC_ROM_LUT` 256 B, `ARC_ROM_PAL` 32 B, ondas `WAVE` 256 B), escritas por el bus
+  `ld_*` (`ld_tgt` = 3). **Los gráficos de tiles y sprites ya NO están en BSRAM** (ver 3e): se leen de la PSRAM.
 - **Programa en la PSRAM** (`src/boot/arc_prog_mem.vhd`, derivada de `pengo_prog_mem`):
   64 KB, caché de una palabra por vista, controlador zf3 a 47,25 MHz. `rom_a` lo
   calcula el core: Pengo `{M1_n, A14..A0}`, Pac-Man `{1, A15, A13..A0}`. Escritura
@@ -51,8 +49,8 @@ Base de código: `pengo_arcade` (es el superconjunto), con los prefijos `pengo`�
   de 512 B, escritura directa, lanzamiento, botones). **Usa el tile = ASCII** y el
   tilemap de Pac-Man (`cell(sx,sy)` en menu.c y `tools/dumpimg.py`). La fuente 5x7 va
   en la ROM del menú y se expande a tiles al arrancar (`init_gfx`).
-- **Paquete .ARC** (`tools/mkarc.py`): 163 sectores = cabecera (magia `ARC1`, máquina,
-  título) + 128 de programa (64 KB listos para la PSRAM) + 16 de tiles + 16 de sprites +
+- **Paquete .ARC** (`tools/mkarc.py`, formato ARC3, 195 sectores; ver 3e) = cabecera (magia `ARC3`, máquina,
+  título) + 128 de programa (64 KB listos para la PSRAM) + 64 de gráficos (4 tablas de 8 KB) +
   1 (lookup 256 B + ondas 256 B) + 1 (paleta). Todo el descifrado (Ms. Pac-Man, Sega
   315-5010) se hace en el PC; el FPGA no descifra. El menú lista los `.ARC` y las carpetas de la
   SD (nombre 8.3, hasta 4 niveles, entrada `..` para subir; el título sale de la cabecera).
@@ -172,6 +170,31 @@ Hecho y verificado:
   Filtro paso bajo de 2 polos (~15 kHz) antes de decimar (el tono ultrasónico con pitch 0xFF se oía como pitido).
 - Pendiente: Galaxian start 2 sin mapear, cocktail/flip, estrellas con fase del barrido no reproducible, todo sin probar en placa.
 
+## 3e. Gráficos de tiles y sprites en la PSRAM (2026-12-12)
+
+Los 16 KB de ROM de gráficos (8 BSRAM) pasaron a la PSRAM. La PSRAM sólo lee palabras de 16 bits (~13 ciclos de clk_mem
+= 0,26 us), así que `arc_render` **prelee por línea** y los gráficos se guardan ya reordenados por el PC
+(`tools/gfxconv.py`, pixeles de 2 bits ya decodificados; la inversa `arc_gfx`/`old_roms` sirve para las herramientas):
+- Páginas de la PSRAM (dirección de byte `{página(18:16), 12 bits de palabra, 0}`; el menú escribe la página en el puerto
+  0xC00E, `PAGE`): 0 programa (64 KB), 1 tiles por columna `(banco, código, x)` -> 1 palabra con los 8 pixeles y, 2 tiles por
+  fila `(banco, código, y)` -> 8 pixeles x, 3 sprites por columna `(banco, código, x)` -> 2 palabras (16 pixeles y),
+  4 sprites por fila, 5/6 fuente del menú (columna/fila; el renderizador las usa cuando `spr_en = 0`, así no se pisan al cargar un juego).
+- Modos 0/1 (la línea HDMI es una columna nativa): una palabra por tile de la columna (28, Galaxian 29 con scroll); modos
+  2/3 (línea = fila nativa): una palabra por tile de la fila (36, Galaxian 32). Se leen durante la línea anterior en un
+  buffer doble `tbuf` (128x16, `tbk` = banco que se escribe); `p_tf` (prelectura) comparte con el constructor de sprites el
+  motor `p_gfx` (una lectura a la vez, petición/ack por toggle entre `clk_pix` y `clk_mem`; el constructor espera a que
+  `p_tf` termine). Si el tile es igual al del hueco anterior no se vuelve a pedir. Sprites: sólo se lee (2 palabras)
+  el sprite que toca la columna/fila (`B_SCHK`, `B_SF0/1`), y el bucle de pixeles saca los pixeles del registro `sw`.
+- `arc_prog_mem`: puerto `gfx_*` (toggles asíncronos); la CPU tiene prioridad (un acceso no se interrumpe); la CPU se
+  detiene con `rom_wait_l` si le toca esperar. Modelo de la PSRAM con 512 KB (`ABITS=19`) y volcado `psram_dump`.
+- Presupuesto por línea: 858 ciclos de clk_pix. Peor caso estimado ~800 (36 tiles distintos + 6 sprites sobre la misma
+  línea + lecturas de la CPU): puede desbordar `B_IDLE` en `h = 0` y esa línea no se actualiza (aserciones `OVERRUN` en sim).
+- Pruebas: `tb_pac`/`tb_gal`/`tb_render` con `sim/gfx_model.vhd` (latencia `LAT`, `JIT`; `sim/mkgfx.py`, `sim/mkrand.py` crean
+  `build/rt/gfx.txt`); `sim/tb_rp.vhd` = renderizador + `arc_prog_mem` real + modelo de PSRAM + CPU de mentira
+  (`TBX=tb_rp TBDIR=build/rt5`, `sim/mkpsram.py`); `tools/chk_psram.py` comprueba el volcado de la PSRAM tras cargar un juego
+  (páginas 0-6). Formato ARC3: sectores 1-128 programa, 129-192 gráficos (páginas 1-4), 193 lookup+ondas, 194 paleta;
+  el menú sólo acepta `ARC3` de >= 195 sectores (los ARC1 viejos no se listan; regenerar con `mkarc.py`).
+
 ## 4. Juegos futuros (misma plataforma)
 
 Cualquier juego Namco Pac-Man/Pengo-like con Z80 y tilemap 36x28 cabe sin tocar el
@@ -215,3 +238,34 @@ bitstream si su mapa de memoria es uno de los dos ya soportados. Para otros:
 ## 7. Git
 
 Sin repositorio todavía. Si se crea: no subir `roms/`, `sd/`, `impl/`, `build/` (ver `.gitignore`).
+
+## 3f. Lecciones de la migración de gráficos a PSRAM (2026-12-12)
+
+- `init_gfx` del menú: un bucle con `u8 j < 256` no termina (pantalla negra en placa); usar `u16`.
+- Una petición al motor de gráficos hecha durante el reset de la PSRAM se perdía: `arc_prog_mem` replica el ack en reset.
+- Galaxian: scroll/color de columna se latchean al empezar la prelectura de cada banco de tiles (`scr_l*`, `gc_l*`).
+- **Rayas grises abajo a la derecha en Galaxian (test13/14)**: el constructor de sprites se pasaba de h=0 con datos reales
+  (varios sprites en la misma columna). Arreglo (test15): prelectura de las líneas de sprite (`pfst`, `phit`, `pword`) en paralelo con el
+  borrado del banco (desde b_cnt=40), motor `p_gfx` con peticiones por nivel (`tf_req`/`sf_req`) que alterna tile/sprite, borrado
+  de 224 entradas y barrido de 252 estrellas (omitido si están apagadas). Un "tag" por banco en vez de borrar NO sirve (restos viejos vuelven a coincidir).
+- Pruebas con RAM real de MAME: `bash build/run_galreal.sh "900 1100 1300 1500 1700 2000 2400 3000"` (0 OVERRUN, 0 dif; 1700 limpio hasta LAT=18).
+  Mensajes `LATE by n` en simulación indican cuánto se pasa el constructor.
+- `sd/*.ARC` son ARC3; copias ARC1 viejas en `build/sd_arc1/`. Bitstream: `impl/pnr/ARC_test15_gal_sprites.fs` (lógica 87 %, BSRAM 20/26, TNS 0).
+- test15 **probado en la placa (2026-12-12)**: las rayas de Galaxian desaparecieron.
+
+## 3g. Moon Cresta (2026-12-12, sin probar en la placa)
+
+- Es la placa de Galaxian con el mapa de memoria desplazado: ROM 0x0000-0x3FFF, RAM 0x8000, video 0x9000, objetos 0x9800, E/S 0xA000-0xBFFF
+  (IN0 A000, IN1 A800, DSW B000; sonido en A800-A807 y B800; NMI en B000; estrellas en B004). `arc.vhd` intercambia A15 y A14
+  (`cpu_addr` = T80 con A15/A14 cruzados cuando `gal_mc`), así que el resto del diseño ve el mapa de Galaxian; la NMI se habilita en 0x7000 (no 0x7001).
+- **Programa cifrado** (deducido contra la memoria que ve MAME 0.289, 16 384 bytes idénticos): `mooncrst_decode` en `tools/mkarc.py`
+  (byte par: bit2 = b6^b1, bit6 = b5^b2; impar: bit2 = b5^b2, bit6 = b6^b1; el resto igual).
+- **Gráficos extendidos**: A000-A002 son 3 bits de banco (`gal_gbk`). Si A002 = 1: tiles con código 0x80-0xBF -> banco 1, código = `b1 b0 c(5:0)`;
+  sprites con código 0x20-0x2F -> banco 1, código6 = `b1 b0 c(3:0)` (b0 = A000, b1 = A001). Verificado contra MAME (`build/mc/rand_mc.lua`, `an_mc*.py`)
+  y VHDL vs modelo en 10 combinaciones (`build/run_mc.sh`, 0 diferencias). La ROM tiene 512 tiles y 128 sprites = los dos bancos de `gfx_b`.
+- Byte de máquina del `.ARC` = 7 (máquina 3 + bit 2 = variante Moon Cresta); `launch_m` pasó a 3 bits. `BOOT_MACHINE` de `arc.vhd` admite 0..7 (7 = Moon Cresta) para simulación.
+  DSW fijo a 0 (1 moneda/1 crédito) e IN1 b7 = inglés; sin menú de DIP propio. Sonido igual que Galaxian (mismos registros).
+- ROMs: `roms/mooncrst/` con `mc1..mc8`, `mcs_a..d`, `mmi6331.6l`. **mcs_a/mcs_b no son las originales** (CRC 4E79FF6B/528DA705 en vez de 631EBB5A/FB0F1F81:
+  son las de las copias tipo Fantazia/Ataque Androide; mcs_c/mcs_d sí son originales). Los gráficos del banco 0 pueden diferir un poco del Moon Cresta original.
+  La PROM sale de la carpeta JAPIREM (mismo CRC 6A0C7D87).
+- Simulación del core completo con `TAG=mc BOOT=7 PROG=sd/MOONCRST.ARC bash sim/run_arc.sh 700ms 0 600 3`: la VRAM muestra "HI-SCORE" (columna 0 en vertical).

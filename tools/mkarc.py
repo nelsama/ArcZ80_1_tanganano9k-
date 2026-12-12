@@ -12,19 +12,22 @@ Uso:
 Copia los .ARC a la raiz (o a una carpeta) de una SD en FAT32. El menu de la
 placa los lista y carga el que elijas.
 
-Formato .ARC (163 sectores de 512 bytes = 83 456 bytes):
+Formato .ARC (195 sectores de 512 bytes = 99 840 bytes):
     sector 0         cabecera
-        0   "ARC1"
+        0   "ARC3"
         4   maquina: 1 = Pac-Man / Ms. Pac-Man, 2 = Pengo, 3 = Galaxian
-        5   version del formato (1)
+        5   version del formato (3)
         8   titulo (32 bytes ASCII, relleno con espacios)
     sectores 1-128   programa: 64 KB, tal cual los lee el core desde la PSRAM
         Pengo:  direccion = {M1_n, A14..A0}  (0x0000 opcodes, 0x8000 datos)
         Pac-Man: direccion = {1, A15, A13..A0} (0x8000-0xFFFF)
-    sectores 129-144 ROM de tiles (8 KB: banco 0, banco 1)
-    sectores 145-160 ROM de sprites (8 KB: banco 0, banco 1)
-    sector 161       PROMs: lookup de color (256 B) + ondas del WSG (256 B)
-    sector 162       paleta (32 B) + relleno
+    sectores 129-144 tiles por columna   -> PSRAM pagina 1  (8 KB; ver tools/gfxconv.py)
+    sectores 145-160 tiles por fila      -> PSRAM pagina 2
+    sectores 161-176 sprites por columna -> PSRAM pagina 3
+    sectores 177-192 sprites por fila    -> PSRAM pagina 4
+    sector 193       PROMs: lookup de color (256 B) + ondas del WSG (256 B)
+    sector 194       paleta (32 B) + relleno
+    (los graficos se leen de la PSRAM durante el barrido; cada pagina son 2 bancos de 4 KB)
 
 Para anadir un juego nuevo con la misma plataforma: una funcion build_<juego>
 que devuelva (maquina, titulo, prog64k, tiles8k, sprites8k, lut256, wave256,
@@ -43,10 +46,13 @@ import struct
 import sys
 import zlib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gfxconv
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECTOR = 512
-N_PROG, N_TILE, N_SPR = 128, 16, 16
-TOTAL = 1 + N_PROG + N_TILE + N_SPR + 2
+N_PROG, N_GFX = 128, 64
+TOTAL = 1 + N_PROG + N_GFX + 2
 
 
 def need(romdir, names, size, crc=None):
@@ -132,7 +138,7 @@ def build_pacmanjp(romdir, args):
 def build_crush(romdir, args):
     # los chips de 2 KB van intercalados (como tp1,tp5a,tp2,tp6... en MAME): 1,5,2,6,3,7,4,8
     return pac_variant2k(romdir, 'CRUSH ROLLER', ['CR%d' % i for i in (1, 5, 2, 6, 3, 7, 4, 8)],
-                         ['CRA', 'CRB'], ['CRC', 'CRD'])
+                         ['CRA', 'CRC'], ['CRB', 'CRD'])   # MAME crush2: tpa@0 tpc@800 (tiles), tpb@1000 tpd@1800 (sprites)
 
 
 def build_pacplus(romdir, args):
@@ -323,6 +329,10 @@ def build_galaxian(romdir, args):
     p1 = need(romdir, '1h.bin', 2048, 0x39FB43A4)
     p0 = need(romdir, '1k.bin', 2048, 0x7E3F56A2)
     prom = need(romdir, '6l.bpr', 32, 0xC3AC9467)
+    return _gal_pack(prog, p1, p0, prom, 3, 'GALAXIAN')
+
+
+def _gal_pack(prog, p1, p0, prom, machine, title):
 
     def pixel(off, x, y):                       # off = byte de la fila y del cuarto; x 0..7
         return (((p1[off + y] >> (7 - x)) & 1) << 1) | ((p0[off + y] >> (7 - x)) & 1)
@@ -334,13 +344,13 @@ def build_galaxian(romdir, args):
         return b
 
     tiles = bytearray(8192)
-    for c in range(256):
+    for c in range(len(p1) // 8):
         for y in range(8):
             for half in (0, 1):                 # half 0: x 0..3 (byte +8); half 1: x 4..7 (byte +0)
                 px = [pixel(c * 8, half * 4 + k, y) for k in range(4)]
                 tiles[c * 16 + (8 if half == 0 else 0) + y] = pack4(px)
     sprs = bytearray(8192)
-    for c in range(64):
+    for c in range(len(p1) // 32):
         for ly in range(16):
             yb = ly if ly < 8 else ly + 24
             for q in range(4):                  # q = lx // 4
@@ -358,8 +368,34 @@ def build_galaxian(romdir, args):
         for pix in range(4):
             c = col & 7
             lut[col * 4 + pix] = 0 if pix == 0 else ((c >> 2) << 4) | ((c & 3) << 2) | pix
-    return 3, 'GALAXIAN', pac_image(prog.ljust(0x4000, b'\0')), bytes(tiles), bytes(sprs), \
+    return machine, title, pac_image(prog.ljust(0x4000, b'\0')), bytes(tiles), bytes(sprs), \
         bytes(lut), bytes(256), prom
+
+
+def mooncrst_decode(raw):
+    """Descifrado del programa de Moon Cresta (deducido comparando con la memoria que ve MAME):
+    el byte de direccion par cambia el bit 2 por b6^b1 y el 6 por b5^b2; el de direccion impar, al reves."""
+    out = bytearray(len(raw))
+    for i, b in enumerate(raw):
+        x = b & ~0x44
+        b1, b2, b5, b6 = (b >> 1) & 1, (b >> 2) & 1, (b >> 5) & 1, (b >> 6) & 1
+        if i & 1:
+            x |= ((b5 ^ b2) << 2) | ((b6 ^ b1) << 6)
+        else:
+            x |= ((b6 ^ b1) << 2) | ((b5 ^ b2) << 6)
+        out[i] = x
+    return bytes(out)
+
+
+def build_mooncrst(romdir, args):
+    """Moon Cresta (maquina 3 con la variante de Moon Cresta: byte de maquina 7).
+    Programa cifrado de 16 KB; graficos de 4 ROMs: planos {mcs_b, mcs_d} (MSB) y {mcs_a, mcs_c} (LSB), 512 tiles.
+    (mcs_a/mcs_b: se usan los de las copias comunes, 4E79FF6B/528DA705, no los originales 631EBB5A/FB0F1F81.)"""
+    prog = mooncrst_decode(b''.join(need(romdir, 'mc%d' % i, 2048) for i in range(1, 9)))
+    p1 = need(romdir, 'mcs_b', 2048, 0xFB0F1F81) + need(romdir, 'mcs_d', 2048, 0x13932A15)
+    p0 = need(romdir, 'mcs_a', 2048, 0x631EBB5A) + need(romdir, 'mcs_c', 2048, 0x24CFD145)
+    prom = need(romdir, 'mmi6331.6l', 32, 0x6A0C7D87)
+    return _gal_pack(prog, p1, p0, prom, 7, 'MOON CRESTA')
 
 
 GAMES = {
@@ -371,6 +407,7 @@ GAMES = {
     'pacmod':   (build_pacmod,   'pacmod',    'PACMOD.ARC'),
     'pengoa':   (build_pengoa,   'pengoa',    'PENGOA.ARC'),
     'galaxian': (build_galaxian, 'galaxian',  'GALAXIAN.ARC'),
+    'mooncrst': (build_mooncrst, 'mooncrst',  'MOONCRST.ARC'),
     'pacmanjp': (build_pacmanjp, 'pacmanjp',  'PACMANJP.ARC'),
     'crush':    (build_crush,    'crush',     'CRUSH.ARC'),
     'pacplus':  (build_pacplus,  'pacplus',   'PACPLUS.ARC'),
@@ -382,11 +419,11 @@ def pack(machine, title, prog, tiles, sprs, lut, wave, pal):
     assert len(prog) == 0x10000 and len(tiles) == 8192 and len(sprs) == 8192
     assert len(lut) == 256 and len(wave) == 256 and len(pal) == 32
     hdr = bytearray(SECTOR)
-    hdr[0:4] = b'ARC1'
+    hdr[0:4] = b'ARC3'
     hdr[4] = machine
-    hdr[5] = 1
+    hdr[5] = 3
     hdr[8:40] = title.encode('ascii').ljust(32, b' ')
-    out = bytes(hdr) + prog + tiles + sprs + lut + wave + pal + bytes(SECTOR - 32)
+    out = bytes(hdr) + prog + gfxconv.gfx_image(tiles, sprs) + lut + wave + pal + bytes(SECTOR - 32)
     assert len(out) == TOTAL * SECTOR, len(out)
     return out
 

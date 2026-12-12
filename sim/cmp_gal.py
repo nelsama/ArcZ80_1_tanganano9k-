@@ -10,6 +10,14 @@ def rgbp(c):
 def pix(buf,off,x4):
     b=buf[off];k=3-x4
     return (((b>>(4+k))&1)<<1)|((b>>k)&1)
+import os
+MC=int(os.environ.get('MC','0')); GBK=int(os.environ.get('GBK','0'))
+def ext_t(c):
+    if MC and (c>>6)==2 and (GBK&4): return 0x100|((GBK&3)<<6)|(c&0x3f)
+    return c
+def ext_s(c):
+    if MC and (c>>4)==2 and (GBK&4): return 0x40|((GBK&3)<<4)|(c&15)
+    return c
 W,H=256,224
 img=[[(0,0,0)]*W for _ in range(H)]
 cov=[[False]*W for _ in range(H)]
@@ -17,7 +25,7 @@ for y in range(H):
     for x in range(W):
         col=x//8
         yy=(y+16+obj[2*col])&255
-        code=vram[(yy//8)*32+col]
+        code=ext_t(vram[(yy//8)*32+col])
         xx=x%8
         p=pix(tiles,code*16+(8 if xx<4 else 0)+(yy%8),xx&3)
         if p:
@@ -32,7 +40,7 @@ for s in range(7,-1,-1):
     b=obj[0x40+4*s:0x44+4*s]
     sx=(b[3]+1)&255; sy=(240-b[0])&255
     if s<3: sy=(sy+1)&255
-    code,fx,fy,col=b[1]&63,b[1]&64,b[1]&128,b[2]&7
+    code,fx,fy,col=ext_s(b[1]&63),b[1]&64,b[1]&128,b[2]&7
     for ly in range(16):
         for lx in range(16):
             lxf=15-lx if fx else lx; lyf=15-ly if fy else ly

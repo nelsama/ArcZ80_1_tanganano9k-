@@ -75,6 +75,8 @@ architecture Behavioral of ARC_top is
   signal pcm16        : unsigned(15 downto 0);
   signal spr_en       : std_logic;
   signal gal_mode     : std_logic;
+  signal mc_mode      : std_logic;
+  signal mc_gbk       : std_logic_vector(2 downto 0);
   signal haudio       : std_logic_vector(31 downto 0);
   signal audio_req    : std_logic;
   signal h_tx, v_tx   : unsigned(9 downto 0);
@@ -124,6 +126,10 @@ architecture Behavioral of ARC_top is
   signal ld_tgt       : std_logic_vector(1 downto 0);
   signal ld_a         : std_logic_vector(15 downto 0);
   signal ld_d         : std_logic_vector(7 downto 0);
+  signal gfx_req      : std_logic;
+  signal gfx_a        : std_logic_vector(21 downto 0);
+  signal gfx_ack      : std_logic;
+  signal gfx_d        : std_logic_vector(15 downto 0);
   signal machine      : std_logic_vector(1 downto 0);
   signal sd_cs_i      : std_logic;
 
@@ -250,11 +256,17 @@ begin
       O_PALBANK  => palbank,
       O_CTBANK   => ctbank,
       O_GFXBANK  => gfxbank,
+      O_MC       => mc_mode,
+      O_GBK      => mc_gbk,
       O_CFG_DISP => cfg_disp,
       O_LD_WE    => ld_we,
       O_LD_TGT   => ld_tgt,
       O_LD_A     => ld_a,
       O_LD_D     => ld_d,
+      I_GFX_REQ  => gfx_req,
+      I_GFX_A    => gfx_a,
+      O_GFX_ACK  => gfx_ack,
+      O_GFX_D    => gfx_d,
       O_MACHINE  => machine,
       O_SD_SCK   => sd_sck,
       O_SD_CMD   => sd_cmd,
@@ -282,6 +294,8 @@ begin
       snp_a    => snp_a,
       snp_d    => snp_d,
       gfxbank  => gfxbank,
+      mc_mode  => mc_mode,
+      mc_gbk   => mc_gbk,
       spr_en   => spr_en,
       gal_mode => gal_mode,
       disp     => cfg_disp,
@@ -291,6 +305,10 @@ begin
       ld_tgt   => ld_tgt,
       ld_a     => ld_a,
       ld_d     => ld_d,
+      gfx_req  => gfx_req,
+      gfx_a    => gfx_a,
+      gfx_ack  => gfx_ack,
+      gfx_d    => gfx_d,
       clk_pix  => clk_pix,
       out_r    => vga_r,
       out_g    => vga_g,

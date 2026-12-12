@@ -39,10 +39,10 @@ def text(path):
 def png(path, arc, out):
     d, vram, cram, attr, xy = load(path)
     a = open(arc, 'rb').read()
-    tiles = a[512 + 65536: 512 + 65536 + 8192]
-    sprs = a[512 + 65536 + 8192: 512 + 65536 + 16384]
-    lut = a[512 + 65536 + 16384: 512 + 65536 + 16384 + 256]
-    pal = a[512 + 65536 + 16384 + 512: 512 + 65536 + 16384 + 512 + 32]
+    import os, sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import gfxconv
+    tiles, sprs, lut, _wave, pal = gfxconv.arc_gfx(a)
     bk = d.get('B', '000')
     gfx, ct, pb = int(bk[0]), int(bk[1]), int(bk[2])
     def rgb(c):

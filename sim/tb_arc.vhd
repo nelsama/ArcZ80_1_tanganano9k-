@@ -12,6 +12,7 @@ library ieee;
   use ieee.std_logic_1164.all;
   use ieee.numeric_std.all;
   use std.textio.all;
+  use work.psram_model_pkg.all;
 
 entity tb_arc is
   generic (
@@ -65,6 +66,7 @@ begin
       O_SNP_D => snp_d, O_FLIP => flip,
       O_PALBANK => palbank, O_CTBANK => ctbank, O_GFXBANK => gfxbank,
       O_LD_WE => ld_we, O_LD_TGT => ld_tgt, O_LD_A => ld_a, O_LD_D => ld_d,
+      I_GFX_REQ => '0', I_GFX_A => (others => '0'), O_GFX_ACK => open, O_GFX_D => open,
       O_MACHINE => machine,
       O_DBG_ADDR => cpu_a, O_DBG_M1_L => cpu_m1, O_DBG_MREQ_L => cpu_mreq,
       O_SD_SCK => sd_sck, O_SD_CMD => sd_cmd, O_SD_CS => sd_cs, I_SD_DAT0 => sd_miso,
@@ -94,6 +96,10 @@ begin
     wait until rising_edge(clk);
     if machine /= last then
       last := machine;
+      if machine /= "00" then
+        wait for 2 ms;
+        psram_dump <= '1';
+      end if;
       report "maquina = " & integer'image(to_integer(unsigned(machine))) & " (t = " & time'image(now) & ")";
     end if;
   end process;

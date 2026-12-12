@@ -32,6 +32,7 @@ library ieee;
 
 package psram_model_pkg is
   signal psram_fault_word : integer := -1;
+  signal psram_dump       : std_logic := '0';    -- '1' = vuelca la memoria a build/psram_dump.bin
 end package;
 
 library ieee;
@@ -48,7 +49,7 @@ entity psram_controller is
     WR_1X      : integer := 5;
     WR_2X      : integer := 8;
     RATE_2X    : integer := 64;
-    ABITS      : integer := 17;
+    ABITS      : integer := 19;
     INIT_FILE  : string  := "";
     FAULT_WORD : integer := -1
   );
@@ -111,6 +112,18 @@ architecture sim of psram_controller is
     return m;
   end function;
 
+  procedure dump_mem (m : in mem_t) is
+    type char_o_t is file of character;
+    file fo : char_o_t;
+  begin
+    file_open(fo, "build/psram_dump.bin", write_mode);
+    for i in 0 to NWORDS - 1 loop
+      write(fo, character'val(to_integer(unsigned(m(i)(7 downto 0)))));
+      write(fo, character'val(to_integer(unsigned(m(i)(15 downto 8)))));
+    end loop;
+    file_close(fo);
+  end procedure;
+
   type st_t is (INIT_ST, IDLE_ST, READ_ST, WRITE_ST);
 
 begin
@@ -132,8 +145,14 @@ begin
     variable lfsr  : unsigned(15 downto 0) := x"ACE1";
     variable slow  : boolean;
     variable dreg  : std_logic_vector(15 downto 0) := (others => '0');
+    variable dumped : boolean := false;
   begin
     if rising_edge(clk) then
+      if psram_dump = '1' and not dumped then
+        dumped := true;
+        dump_mem(mem);
+        report "psram_model: memoria volcada";
+      end if;
       if resetn = '0' then
         st  := INIT_ST;
         cnt := 0;

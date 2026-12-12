@@ -4,7 +4,7 @@ use ieee.numeric_std.all;
 use std.textio.all;
 use ieee.std_logic_textio.all;
 
-entity tb_pac is generic (DISP : integer := 0); end;
+entity tb_pac is generic (DISP : integer := 0; LAT : integer := 8; JIT : integer := 1); end;
 
 architecture sim of tb_pac is
   signal clk_pix  : std_logic := '0';
@@ -21,7 +21,11 @@ architecture sim of tb_pac is
   signal hh, vv : unsigned(9 downto 0);
   signal done : boolean := false;
   signal cap : boolean := false;
+  signal gq_req, gq_ack : std_logic;
+  signal gq_a : std_logic_vector(21 downto 0);
+  signal gq_d : std_logic_vector(15 downto 0);
 begin
+  u_gm : entity work.gfx_model generic map (LAT => LAT, JIT => JIT) port map (clk_pix, gq_req, gq_a, gq_ack, gq_d);
   clk_pix  <= not clk_pix  after 18.518 ns when not done;
   clk_core <= not clk_core after 21.164 ns when not done;
 
@@ -29,6 +33,7 @@ begin
     port map (clk_core => clk_core, snp_we => snp_we, snp_xy => snp_xy, snp_a => snp_a, snp_d => snp_d,
               gfxbank => '0', ctbank => '0', palbank => '0', spr_en => '1', gal_mode => '0', disp => std_logic_vector(to_unsigned(DISP, 2)),
               ld_we => ld_we, ld_tgt => ld_tgt, ld_a => ld_a, ld_d => ld_d,
+              gfx_req => gq_req, gfx_a => gq_a, gfx_ack => gq_ack, gfx_d => gq_d,
               clk_pix => clk_pix, out_r => r, out_g => g, out_b => b,
               out_hs => hs, out_h => hh, out_v => vv, out_vs => vs, out_de => de);
 
@@ -59,8 +64,6 @@ begin
       readline(f, l); hread(l, x); m(k) := x; k := k + 1;
     end loop;
     wait for 1 us;
-    for i in 0 to 8191 loop ld(1, i, m(i)); end loop;
-    for i in 0 to 8191 loop ld(2, i, m(8192 + i)); end loop;
     for i in 0 to 255 loop ld(3, i, m(16384 + i)); end loop;
     for i in 0 to 31 loop ld(3, 512 + i, m(16384 + 256 + i)); end loop;
     while not endfile(fe) loop

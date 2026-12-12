@@ -2,10 +2,10 @@
 # Uso: python sim/cmp_pac.py ARC N      (necesita build/rt3/tb_pac.exe y tools/mame_ref/out/pmem_N.txt)
 import sys, subprocess, os
 arc = open(sys.argv[1], 'rb').read(); n = sys.argv[2]
-G = 512 + 65536
-tiles, sprs = arc[G:G+8192], arc[G+8192:G+16384]
-lut, pal = arc[G+16384:G+16640], arc[G+16384+512:G+16384+544]
+sys.path.insert(0, 'tools'); import gfxconv
+tiles, sprs, lut, _wave, pal = gfxconv.arc_gfx(arc)
 mem = [int(l, 16) for l in open((os.environ.get('PD','tools/mame_ref/out') + '/%s_%s.txt') % (__import__('os').environ.get('PM','pmem'), n)).read().split()]
+sys.path.insert(0, 'tools'); import gfxconv; gfxconv.write_gfx_txt(tiles, sprs, 'build/rt/gfx.txt')
 open('build/rt/stim.txt', 'w').write('\n'.join('%02x' % b for b in tiles + sprs + lut.ljust(256, b'\0') + pal.ljust(32, b'\0')) + '\n')
 ev = []
 for i in range(2048): ev.append((0, i, mem[i]))
@@ -13,7 +13,12 @@ for i in range(16): ev.append((0, 0xFF0 + i, mem[2048 + i]))
 for i in range(16): ev.append((1, i, mem[2064 + i]))
 open('build/rt/pev.txt', 'w').write('\n'.join('%x %03x %02x' % e for e in ev) + '\n')
 DISP = int(os.environ.get('DISP', '0'))
-subprocess.run([__import__('os').path.abspath('build/rt3/tb_pac.exe'), '--ieee-asserts=disable', '--stop-time=100ms', '-gDISP=%d' % DISP], check=True, capture_output=True)
+TBX = os.environ.get('TBX', 'tb_pac')
+if TBX == 'tb_rp':
+    subprocess.run([sys.executable, 'sim/mkpsram.py', sys.argv[1]], check=True)
+extra = ['-g' + g for g in os.environ.get('TBG', '').split()]
+rr = subprocess.run([__import__('os').path.abspath(os.environ.get('TBDIR', 'build/rt4') + '/' + TBX + '.exe'), '--ieee-asserts=disable', '--max-stack-alloc=0', '--stop-time=100ms', '-gDISP=%d' % DISP] + extra, check=True, capture_output=True, text=True)
+print('desbordamientos (OVERRUN) tiles %d sprites %d' % ((rr.stdout + rr.stderr).count('OVERRUN tiles'), (rr.stdout + rr.stderr).count('OVERRUN sprites')))
 raw = open(os.environ.get('PD','tools/mame_ref/out') + '/ppx_%s.bin' % n, 'rb').read()
 W, H = 288, 224
 def mpx(x, y):
