@@ -31,7 +31,7 @@ begin
 
   u : entity work.arc_render
     port map (clk_core => clk_core, snp_we => snp_we, snp_xy => snp_xy, snp_a => snp_a, snp_d => snp_d,
-              gfxbank => '0', ctbank => '0', palbank => '0', spr_en => '1', gal_mode => '0', disp => std_logic_vector(to_unsigned(DISP, 2)),
+              gfxbank => '0', mc_mode => '0', mc_gbk => "000", ctbank => '0', palbank => '0', spr_en => '1', gal_mode => '0', disp => std_logic_vector(to_unsigned(DISP, 2)),
               ld_we => ld_we, ld_tgt => ld_tgt, ld_a => ld_a, ld_d => ld_d,
               gfx_req => gq_req, gfx_a => gq_a, gfx_ack => gq_ack, gfx_d => gq_d,
               clk_pix => clk_pix, out_r => r, out_g => g, out_b => b,

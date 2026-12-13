@@ -90,7 +90,7 @@ def pac_image(lo16k, hi8k=None):
 def pac_common(romdir, tile='pacman.5e', spr='pacman.5f'):
     tiles = need(romdir, tile, 4096) + bytes(4096)
     sprs = need(romdir, spr, 4096) + bytes(4096)
-    lut = need(romdir, '82s126.4a', 256)
+    lut = need(romdir, ['2s140.4a', '82s126.4a'], 256)   # Crush Roller trae su propia PROM de colores (2s140.4a)
     wave = need(romdir, '82s126.1m', 256)
     p7f = need(romdir, '82s123.7f', 32)
     pal = p7f[:16] + p7f[:16]                       # Pac-Man usa 16 colores
@@ -398,6 +398,53 @@ def build_mooncrst(romdir, args):
     return _gal_pack(prog, p1, p0, prom, 7, 'MOON CRESTA')
 
 
+
+# ------------------------------------------------------------ Jr. Pac-Man ---
+# Las PALs de cifrado alteran los bits 0, 2 y 7 del programa; MAME (jrpacman.cpp, init_jrpacman) lo descifra con
+# esta tabla de (cantidad de bytes, valor XOR) recorriendo los 64 KB en orden de direccion.
+JR_XOR = [
+    (0x00C1, 0x00), (0x0002, 0x80), (0x0004, 0x00), (0x0006, 0x80), (0x0003, 0x00),
+    (0x0002, 0x80), (0x0009, 0x00), (0x0004, 0x80), (0x9968, 0x00), (0x0001, 0x80),
+    (0x0002, 0x00), (0x0001, 0x80), (0x0009, 0x00), (0x0002, 0x80), (0x0009, 0x00),
+    (0x0001, 0x80), (0x00AF, 0x00), (0x000E, 0x04), (0x0002, 0x00), (0x0004, 0x04),
+    (0x001E, 0x00), (0x0001, 0x80), (0x0002, 0x00), (0x0001, 0x80), (0x0002, 0x00),
+    (0x0002, 0x80), (0x0009, 0x00), (0x0002, 0x80), (0x0009, 0x00), (0x0002, 0x80),
+    (0x0083, 0x00), (0x0001, 0x04), (0x0001, 0x01), (0x0001, 0x00), (0x0002, 0x05),
+    (0x0001, 0x00), (0x0003, 0x04), (0x0003, 0x01), (0x0002, 0x00), (0x0001, 0x04),
+    (0x0003, 0x01), (0x0003, 0x00), (0x0003, 0x04), (0x0001, 0x01), (0x002E, 0x00),
+    (0x0078, 0x01), (0x0001, 0x04), (0x0001, 0x05), (0x0001, 0x00), (0x0001, 0x01),
+    (0x0001, 0x04), (0x0002, 0x00), (0x0001, 0x01), (0x0001, 0x04), (0x0002, 0x00),
+    (0x0001, 0x01), (0x0001, 0x04), (0x0002, 0x00), (0x0001, 0x01), (0x0001, 0x04),
+    (0x0001, 0x05), (0x0001, 0x00), (0x0001, 0x01), (0x0001, 0x04), (0x0002, 0x00),
+    (0x0001, 0x01), (0x0001, 0x04), (0x0002, 0x00), (0x0001, 0x01), (0x0001, 0x04),
+    (0x0001, 0x05), (0x0001, 0x00), (0x01B0, 0x01), (0x0001, 0x00), (0x0002, 0x01),
+    (0x00AD, 0x00), (0x0031, 0x01), (0x005C, 0x00), (0x0005, 0x01), (0x604E, 0x00),
+]
+
+
+def build_jrpacman(romdir, args):
+    """Jr. Pac-Man (maquina 1 + bit de variante = byte 5). Programa en 0000-3FFF y 8000-DFFF (descifrado aqui);
+    las 5 PROMs: paleta = 9e (nibble bajo) + 9f (nibble alto), lookup = 9p, onda = 7p."""
+    img = bytearray(0x10000)
+    for name, base in (('jrp8d.8d', 0x0000), ('jrp8e.8e', 0x2000), ('jrp8h.8h', 0x8000),
+                       ('jrp8j.8j', 0xA000), ('jrp8k.8k', 0xC000)):
+        img[base:base + 0x2000] = need(romdir, name, 0x2000)
+    a = 0
+    for count, val in JR_XOR:
+        for j in range(count):
+            img[a + j] ^= val
+        a += count
+    assert a == 0x10000
+    tiles = need(romdir, 'jrp2c.2c', 8192)
+    sprs = need(romdir, 'jrp2e.2e', 8192)
+    lo = need(romdir, 'a290-27axv-bxhd.9e', 256)
+    hi = need(romdir, 'a290-27axv-cxhd.9f', 256)
+    pal = bytes(((hi[i] & 15) << 4) | (lo[i] & 15) for i in range(32))
+    lut = bytes(b & 15 for b in need(romdir, 'a290-27axv-axhd.9p', 256))
+    wave = need(romdir, 'a290-27axv-dxhd.7p', 256)
+    return 5, 'JR. PAC-MAN', bytes(img), tiles, sprs, lut, wave, pal
+
+
 GAMES = {
     'pacman':   (build_pacman,   'pacman',    'PACMAN.ARC'),
     'mspacman': (build_mspacman, 'ms-pacman', 'MSPACMAN.ARC'),
@@ -412,6 +459,7 @@ GAMES = {
     'crush':    (build_crush,    'crush',     'CRUSH.ARC'),
     'pacplus':  (build_pacplus,  'pacplus',   'PACPLUS.ARC'),
     'mspacatk': (build_mspacatk, 'mspacatk',  'MSPACATK.ARC'),
+    'jrpacman': (build_jrpacman, 'jrpacman',  'JRPACMAN.ARC'),
 }
 
 
@@ -423,7 +471,9 @@ def pack(machine, title, prog, tiles, sprs, lut, wave, pal):
     hdr[4] = machine
     hdr[5] = 3
     hdr[8:40] = title.encode('ascii').ljust(32, b' ')
-    out = bytes(hdr) + prog + gfxconv.gfx_image(tiles, sprs) + lut + wave + pal + bytes(SECTOR - 32)
+    last = bytearray(SECTOR)
+    last[0:32] = pal
+    out = bytes(hdr) + prog + gfxconv.gfx_image(tiles, sprs) + lut + wave + bytes(last)
     assert len(out) == TOTAL * SECTOR, len(out)
     return out
 

@@ -154,8 +154,9 @@ architecture RTL of arc_render is
   -- Memoria de video propia
   -- ------------------------------------------------------------------
   type ram1k_t is array (0 to 1023) of std_logic_vector(7 downto 0);
+  type ram2k_t is array (0 to 2047) of std_logic_vector(7 downto 0);
   type reg16_t is array (0 to 15)   of std_logic_vector(7 downto 0);
-  signal vram  : ram1k_t;
+  signal vram  : ram2k_t;
   signal cram  : ram1k_t;
   signal attr  : reg16_t := (others => (others => '0'));
   signal xy    : reg16_t := (others => (others => '0'));
@@ -168,6 +169,24 @@ architecture RTL of arc_render is
   signal gcol  : reg32_t := (others => (others => '0'));
   signal gspr  : reg32_t := (others => (others => '0'));
   signal gblt  : reg32_t := (others => (others => '0'));
+  -- Jr. Pac-Man (jr = maquina 1 + variante): las columnas 2..33 son un mapa de 54 filas con scroll vertical
+  -- (py = (y + scroll) mod 432), el color de tile va por columna (RAM de video 0x000-0x01F) y las columnas
+  -- laterales 34,35,0,1 tienen su atributo en 0x780-0x7FF
+  type reg5x32_t  is array (0 to 31)  of std_logic_vector(4 downto 0);
+  type reg5x128_t is array (0 to 127) of std_logic_vector(4 downto 0);
+  signal jr      : std_logic := '0';
+  signal jcol    : reg5x32_t  := (others => (others => '0'));
+  signal jside   : reg5x128_t := (others => (others => '0'));
+  signal jr_scr  : unsigned(7 downto 0) := (others => '0');
+  -- copia de los registros de sprites y del scroll tomada al empezar cada cuadro HDMI: la CPU los escribe en cualquier
+  -- momento (su cuadro no esta sincronizado con el de HDMI) y, usados en vivo, partian el cuadro en dos mitades con
+  -- valores distintos (una "ola" que recorre la imagen durante el scroll de Jr. Pac-Man)
+  signal xy_f, attr_f : reg16_t := (others => (others => '0'));
+  signal jr_scr_f : unsigned(7 downto 0) := (others => '0');
+  signal jsl0, jsl1 : unsigned(7 downto 0) := (others => '0');   -- scroll con el que se prelee cada banco
+  signal tf_jr0  : unsigned(4 downto 0) := (others => '0');       -- fila de tile de la primera casilla (modo columna)
+  signal tf_yq   : unsigned(8 downto 0) := (others => '0');       -- (y + scroll) mod 432 de la fila nativa (modo fila)
+  signal t1_jc, t2_jc : std_logic_vector(4 downto 0) := (others => '0');
 
   -- ------------------------------------------------------------------
   -- Raster
@@ -237,7 +256,7 @@ architecture RTL of arc_render is
   signal tf_x    : unsigned(8 downto 0) := (others => '0');
   signal tf_j    : integer range 0 to 63 := 0;
   signal tf_n    : integer range 0 to 63 := 0;
-  signal tf_va   : unsigned(9 downto 0) := (others => '0');
+  signal tf_va   : unsigned(10 downto 0) := (others => '0');
   signal tf_idx  : unsigned(5 downto 0) := (others => '0');
   signal tf_sel  : unsigned(2 downto 0) := (others => '0');
   signal cur_idx : unsigned(5 downto 0) := (others => '0');
@@ -414,6 +433,7 @@ architecture RTL of arc_render is
 begin
 
   gal <= gal_s(1);
+  jr  <= mc_s2 and not gal;
   w_lut  <= ld_we when ld_tgt = "11" and ld_a(9 downto 8) = "00" else '0';
   w_pal  <= ld_we when ld_tgt = "11" and ld_a(9 downto 5) = "10000" else '0';
 
@@ -471,18 +491,18 @@ begin
   gfx_b <= bank_s2(2);
   -- Moon Cresta: los tiles 0x80-0xBF y los sprites 0x20-0x2F pasan a la segunda tanda de graficos si A002 = 1;
   -- A000/A001 eligen el cuarto (verificado contra MAME 0.289)
-  tx_bank <= '1' when (mc_s2 = '1' and vram_q(7 downto 6) = "10" and mg_s2(2) = '1') else gfx_b;
-  tx_code <= (mg_s2(1) & mg_s2(0) & vram_q(5 downto 0)) when (mc_s2 = '1' and vram_q(7 downto 6) = "10" and mg_s2(2) = '1') else vram_q;
-  sx_bank <= '1' when (mc_s2 = '1' and sp_code(5 downto 4) = "10" and mg_s2(2) = '1') else gfx_b;
-  sx_code <= (mg_s2(1) & mg_s2(0) & sp_code(3 downto 0)) when (mc_s2 = '1' and sp_code(5 downto 4) = "10" and mg_s2(2) = '1') else sp_code;
+  tx_bank <= '1' when (mc_s2 = '1' and gal = '1' and vram_q(7 downto 6) = "10" and mg_s2(2) = '1') else mg_s2(0) when jr = '1' else gfx_b;
+  tx_code <= (mg_s2(1) & mg_s2(0) & vram_q(5 downto 0)) when (mc_s2 = '1' and gal = '1' and vram_q(7 downto 6) = "10" and mg_s2(2) = '1') else vram_q;
+  sx_bank <= '1' when (mc_s2 = '1' and gal = '1' and sp_code(5 downto 4) = "10" and mg_s2(2) = '1') else mg_s2(1) when jr = '1' else gfx_b;
+  sx_code <= (mg_s2(1) & mg_s2(0) & sp_code(3 downto 0)) when (mc_s2 = '1' and gal = '1' and sp_code(5 downto 4) = "10" and mg_s2(2) = '1') else sp_code;
   ct_b  <= bank_s2(1);
   pal_b <= bank_s2(0);
 
   p_vram : process(clk_pix)
   begin
     if rising_edge(clk_pix) then
-      if (ev_we = '1') and (ev_xy = '0') and (ev_a(11 downto 10) = "00") then
-        vram(to_integer(unsigned(ev_a(9 downto 0)))) <= ev_d;
+      if (ev_we = '1') and (ev_xy = '0') and ((ev_a(11 downto 10) = "00") or (jr = '1' and ev_a(11 downto 10) = "01")) then
+        vram(to_integer(unsigned(ev_a(10 downto 0)))) <= ev_d;
       end if;
       vram_q <= vram(to_integer(tf_va));
     end if;
@@ -501,10 +521,18 @@ begin
   p_regs : process(clk_pix)
   begin
     if rising_edge(clk_pix) then
+      if (h = 0) and (v = 0) then
+        xy_f <= xy; attr_f <= attr; jr_scr_f <= jr_scr;
+      end if;
       if gal = '0' then stars_on <= '0'; end if;
+      if (ev_we = '1') and (ev_xy = '0') then
+        if ev_a(11 downto 5) = "0000000" then jcol(to_integer(unsigned(ev_a(4 downto 0)))) <= ev_d(4 downto 0); end if;
+        if ev_a(11 downto 7) = "01111" then jside(to_integer(unsigned(ev_a(6 downto 0)))) <= ev_d(4 downto 0); end if;
+      end if;
+      if (ev_we = '1') and (ev_xy = '1') and (ev_a(11 downto 4) = x"01") then jr_scr <= unsigned(ev_d); end if;
       if ev_we = '1' then
         if ev_xy = '1' then
-          xy(to_integer(unsigned(ev_a(3 downto 0)))) <= ev_d;
+          if ev_a(11 downto 4) /= x"01" then xy(to_integer(unsigned(ev_a(3 downto 0)))) <= ev_d; end if;
         elsif (ev_a = x"FF0") and (gal = '1') then       -- Galaxian: 0x7004 = estrellas
           stars_on <= ev_d(0);
         elsif ev_a(11 downto 4) = x"FF" then
@@ -631,6 +659,9 @@ begin
   p_t1 : process(clk_pix)
     variable tc, vr : integer;
     variable y16, scr : unsigned(7 downto 0);
+    variable jsv : unsigned(7 downto 0);
+    variable ya, yb : unsigned(9 downto 0);
+    variable jsi : unsigned(6 downto 0);
   begin
     if rising_edge(clk_pix) then
       t1_y  <= a_y;
@@ -656,6 +687,34 @@ begin
           t1_sel <= a_x(2 downto 0);
         end if;
         t1_win  <= a_win and not a_x(8);
+      elsif jr = '1' then
+        -- columnas 2..33: fila de tile = ((y + scroll) mod 432) / 8 (54 filas); laterales: fila = y / 8
+        tc := to_integer(a_x) / 8;
+        if tbk = '0' then jsv := jsl1; else jsv := jsl0; end if;
+        ya  := resize(a_y, 10) + resize(jsv, 10);
+        yb  := resize(a_y, 10) + resize(jsv, 10) - to_unsigned(432, 10);
+        if ya >= 432 then ya := yb; end if;
+        if (tc >= 2) and (tc <= 33) then
+          t1_jc <= jcol(tc - 2);
+        else
+          jsi(6) := not a_x(4);
+          jsi(5) := a_x(3);
+          jsi(4 downto 0) := a_y(7 downto 3) + 2;
+          t1_jc <= jside(to_integer(jsi));
+        end if;
+        if disp_s(3) = '0' then
+          if (tc >= 2) and (tc <= 33) then
+            t1_j   <= ya(8 downto 3);
+            t1_sel <= ya(2 downto 0);
+          else
+            t1_j   <= "0" & a_y(7 downto 3);
+            t1_sel <= a_y(2 downto 0);
+          end if;
+        else
+          t1_j   <= a_x(8 downto 3);
+          t1_sel <= a_x(2 downto 0);
+        end if;
+        t1_win <= a_win;
       else
         tc := to_integer(a_x) / 8;
         vr := to_integer(a_y) / 8 + 2;
@@ -695,9 +754,12 @@ begin
       t2_win <= t1_win; t2_de <= t1_de; t2_hs <= t1_hs; t2_vs <= t1_vs;
 
       t2_gc  <= t1_gc;
+      t2_jc  <= t1_jc;
       t3_pixr <= pickpx(tw_q, to_integer(t2_sel));
       if gal = '1' then
         t3_col <= "00" & t2_gc;
+      elsif jr = '1' then
+        t3_col <= t2_jc;
       else
         t3_col <= cram_q(4 downto 0);
       end if;
@@ -720,7 +782,7 @@ begin
       spr := sb_q(5 downto 0);
       t4_star <= '0';
       t4_scol <= sb_q(11 downto 6);
-      if spr /= "000000" then
+      if (spr /= "000000") and not ((jr = '1') and (mg_s2(2) = '1') and (t3_pix /= "00")) then
         t4_idx <= spr;
       else
         t4_idx <= "0" & lut_t_q(4 downto 0);
@@ -835,6 +897,8 @@ begin
     variable n   : integer;
     variable mpg : integer;
     variable pk  : std_logic_vector(11 downto 0);
+    variable kk  : integer;
+    variable yq  : integer;
 
     function vmap (tcv, vrv : integer) return integer is
     begin
@@ -870,6 +934,17 @@ begin
             r   := (to_integer(y16(7 downto 3)) + j) mod 32;
             va  := r * 32 + (tc mod 32);
             ix  := r;
+          elsif jr = '1' then
+            if (tc >= 2) and (tc <= 33) then
+              r := to_integer(tf_jr0) + j;
+              if r >= 54 then r := r - 54; end if;
+              va := (r + 2) * 32 + (tc - 2);
+              ix := r;
+            else
+              kk := (tc + 2) mod 4;
+              va := 16#700# + kk * 32 + (j + 2);
+              ix := j;
+            end if;
           else
             va  := vmap(tc, j + 2);
             ix  := j;
@@ -880,13 +955,22 @@ begin
             y16 := tf_x(7 downto 0) + to_unsigned(16, 8) + scr;
             va  := to_integer(y16(7 downto 3)) * 32 + (j mod 32);
             sl  := y16(2 downto 0);
+          elsif jr = '1' then
+            if (j >= 2) and (j <= 33) then
+              va := (to_integer(tf_yq(8 downto 3)) + 2) * 32 + (j - 2);
+              sl := tf_yq(2 downto 0);
+            else
+              kk := (j + 2) mod 4;
+              va := 16#700# + kk * 32 + (to_integer(tf_x(7 downto 3)) + 2);
+              sl := tf_x(2 downto 0);
+            end if;
           else
             va  := vmap(j, to_integer(tf_x(7 downto 3)) + 2);
             sl  := tf_x(2 downto 0);
           end if;
           ix := j;
         end if;
-        tf_va  <= to_unsigned(va mod 1024, 10);
+        tf_va  <= to_unsigned(va mod 2048, 11);
         tf_idx <= to_unsigned(ix mod 64, 6);
         tf_sel <= sl;
       end if;
@@ -896,6 +980,15 @@ begin
           if h = 12 then
             tf_row <= disp_s(3);
             tf_x   <= to_unsigned(bx_c mod 512, 9);
+            if jr = '1' then
+              tf_jr0 <= jr_scr_f(7 downto 3);
+              if disp_s(3) = '0' then
+                if tbk = '0' then jsl0 <= jr_scr_f; else jsl1 <= jr_scr_f; end if;
+              end if;
+              yq := bx_c + to_integer(jr_scr_f);
+              if yq >= 432 then yq := yq - 432; end if;
+              if (yq >= 0) and (yq < 432) then tf_yq <= to_unsigned(yq, 9); end if;
+            end if;
             if (gal = '1') and (disp_s(3) = '0') and (bx_c >= 0) and (bx_c < 256) then
               tf_scr <= unsigned(gscr(bx_c / 8));
               if tbk = '0' then
@@ -909,7 +1002,7 @@ begin
             ok := false;
             if disp_s(3) = '0' then
               ok := (bx_c >= 0) and (bx_c < 288) and not ((gal = '1') and (bx_c >= 256));
-              if gal = '1' then n := 29; else n := 28; end if;
+              if (gal = '1') or (jr = '1') then n := 29; else n := 28; end if;
             else
               ok := (bx_c >= 0) and (bx_c < 224);
               if gal = '1' then n := 32; else n := 36; end if;
@@ -1051,15 +1144,15 @@ begin
           sp_y0 <= ((240 - to_integer(unsigned(gspr(4 * sidx)))) mod 256) - 16;
         end if;
       else
-        a0 := attr(2 * sidx);
+        a0 := attr_f(2 * sidx);
         sp_fx   <= a0(0); sp_fy <= a0(1);
         sp_code <= a0(7 downto 2);
-        sp_col  <= attr(2 * sidx + 1)(4 downto 0);
-        sp_sxs  <= SXC - to_integer(unsigned(xy(2 * sidx + 1)));
+        sp_col  <= attr_f(2 * sidx + 1)(4 downto 0);
+        sp_sxs  <= SXC - to_integer(unsigned(xy_f(2 * sidx + 1)));
         if sidx <= 2 then
-          sp_y0 <= to_integer(unsigned(xy(2 * sidx))) - SYC + 1;
+          sp_y0 <= to_integer(unsigned(xy_f(2 * sidx))) - SYC + 1;
         else
-          sp_y0 <= to_integer(unsigned(xy(2 * sidx))) - SYC;
+          sp_y0 <= to_integer(unsigned(xy_f(2 * sidx))) - SYC;
         end if;
       end if;
 

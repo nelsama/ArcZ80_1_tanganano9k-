@@ -16,7 +16,7 @@ typedef unsigned long u32;
 #define TGT     REG(0xC004)   // 0 PSRAM (programa y graficos), 3 PROMs
 #define PAGE    REG(0xC00E)   // pagina de la PSRAM (bits 21:16): 0 programa, 1-4 graficos, 5-6 fuente del menu
 #define DMA     REG(0xC005)   // copia 512 bytes de la SD
-#define LAUNCH  REG(0xC006)   // 1 = Pac-Man/Ms. Pac-Man, 2 = Pengo
+#define LAUNCH  REG(0xC006)   // 1 = Pac-Man/Ms. Pac-Man, 2 = Pengo, 3 = Galaxian, 5 = Jr. Pac-Man, 7 = Moon Cresta
 #define WRB     REG(0xC007)   // escribe un byte en el destino
 #define RD_BURST REG(0xC00A)  // R: ultimo byte y pide otro
 #define PADS    REG(0xC00B)
@@ -354,7 +354,7 @@ done:
       seek_cl(gcl[i]);
       if (!sd_read(cur_lba)) return 0;
       if (!(buf[0] == 'A' && buf[1] == 'R' && buf[2] == 'C' && buf[3] == '3' &&
-            ((buf[4] >= 1 && buf[4] <= 3) || buf[4] == 7))) continue;
+            ((buf[4] >= 1 && buf[4] <= 3) || buf[4] == 5 || buf[4] == 7))) continue;
       gmach[i] = buf[4];
       for (k = 0; k < 24; ++k) gname[i][k] = buf[8 + k];
       gname[i][24] = 0;
@@ -484,7 +484,7 @@ static u8 opt_get(const item_t *it) {
 }
 static void apply_hw(void) { CFG_DISP = cfg[0]; CFG_MISC = cfg[1]; }
 static void apply_dip(u8 m) {
-  if (m == 1) CFG_DIPA = cfg[2];
+  if (m == 1 || m == 5) CFG_DIPA = cfg[2];                 // 5 = Jr. Pac-Man: mismos DIP que Pac-Man
   else if (m == 2) { CFG_DIPA = cfg[3]; CFG_DIPB = cfg[4]; }
   else if (m == 3 || m == 7) { CFG_DIPA = cfg[5]; CFG_DIPB = cfg[6]; }
 }

@@ -198,6 +198,9 @@ architecture RTL of ARC is
     signal is_pac           : std_logic;
     signal is_pengo         : std_logic;
     signal is_gal           : std_logic;
+    signal is_jr            : std_logic;   -- Jr. Pac-Man: maquina 1 con el bit de variante
+    signal jr_l2            : std_logic_vector(7 downto 0) := (others => '0');   -- latch 1H (0x5070-0x5077)
+    signal ctl2_wr, scr_wr  : std_logic;
     signal nmi_en           : std_logic := '0';
     signal nmi_cnt          : unsigned(3 downto 0) := (others => '0');
     signal soft_cnt         : unsigned(7 downto 0) := (others => '0');
@@ -325,9 +328,11 @@ begin
   is_pac   <= '1' when machine = "01" else '0';
   is_pengo <= '1' when machine = "10" else '0';
   is_gal   <= '1' when machine = "11" else '0';
+  is_jr    <= '1' when (machine = "01") and (gal_mc = '1') else '0';
   O_MACHINE <= machine;
-  O_MC      <= gal_mc and is_gal;
-  O_GBK     <= gal_gbk;
+  O_MC      <= gal_mc and (is_gal or is_pac);   -- Jr. Pac-Man (maquina 1 + variante): lo ve el renderizador
+  -- Jr. Pac-Man: O_GBK = {prioridad del fondo, banco de sprites, banco de caracteres}
+  O_GBK     <= (jr_l2(3) & jr_l2(5) & jr_l2(4)) when is_jr = '1' else gal_gbk;
   -- Moon Cresta: misma placa que Galaxian con los bits A15 y A14 del mapa intercambiados
   -- (RAM 0x8000, video 0x9000, objetos 0x9800, E/S 0xA000); el resto del diseno ve el mapa de Galaxian
   cpu_addr <= (cpu_addr_t(14) & cpu_addr_t(15) & cpu_addr_t(13 downto 0))
@@ -515,7 +520,7 @@ begin
   --
   -- primary addr decode
   --
-  p_mem_decode_comb : process(cpu_rfsh_l, cpu_mreq_l, cpu_addr, machine)
+  p_mem_decode_comb : process(cpu_rfsh_l, cpu_mreq_l, cpu_addr, machine, is_jr)
   begin
     -- pac    : ROM 0x0000-0x3FFF (y 0x8000-0xBFFF), sync bus A14 = 1
     --          (RAM 0x4000-0x4FFF, E/S 0x5000-0x50FF)
@@ -528,7 +533,7 @@ begin
     if (cpu_mreq_l = '0') and (cpu_rfsh_l = '1') then
       case machine is
         when "01" | "11" =>
-          if cpu_addr(14) = '1' then sync_bus_cs_l <= '0'; end if;
+          if cpu_addr(14) = '1' and not (is_jr = '1' and cpu_addr(15) = '1') then sync_bus_cs_l <= '0'; end if;
         when "10" =>
           if cpu_addr(15) = '1' then sync_bus_cs_l <= '0'; end if;
         when others =>
@@ -543,9 +548,11 @@ begin
   -- ROM de programa en PSRAM (solo juegos)
   rom_sel  <= '1' when (cpu_rfsh_l = '1') and
                        (((is_pac = '1' or is_gal = '1') and cpu_addr(14) = '0') or
+                        (is_jr = '1' and cpu_addr(15) = '1') or
                         (is_pengo = '1' and cpu_addr(15) = '0')) else '0';
   rom_view <= cpu_m1_l when is_pengo = '1' else '1';
   rom_a    <= (cpu_m1_l & cpu_addr(14 downto 0)) when is_pengo = '1' else
+              cpu_addr when is_jr = '1' else
               ('1' & cpu_addr(15) & cpu_addr(13 downto 0));
 
   mem_resetn <= pll_lock and not I_RESET;
@@ -794,6 +801,8 @@ begin
 
     snd := '1';              -- '0' = zona de sonido / sprites
     ctl_wr <= '0';
+    ctl2_wr <= '0';
+    scr_wr  <= '0';
     latch_l     <= '1';
     iodec_wdr_l <= '1';
     iodec_in0_l <= '1'; iodec_in1_l <= '1';
@@ -801,6 +810,8 @@ begin
     if (machine = "01") then
       snd := dec(1);
       if dec(0) = '0' then ctl_wr <= '1'; end if;
+      if dec(1) = '0' and ab(5 downto 3) = "110" then ctl2_wr <= '1'; end if;   -- Jr. Pac-Man: 0x5070-0x5077
+      if dec(2) = '0' then scr_wr <= '1'; end if;                                -- Jr. Pac-Man: scroll 0x5080
       iodec_wdr_l   <= dec(3);
       iodec_in0_l   <= dec(4);
       iodec_in1_l   <= dec(5);
@@ -889,6 +900,20 @@ begin
     end if;
   end process;
 
+  -- Jr. Pac-Man, latch 1H (0x5070-0x5077): 0 banco de paleta, 1 banco de tabla de color, 3 prioridad del fondo,
+  -- 4 banco de caracteres, 5 banco de sprites
+  p_jr_latch : process
+  begin
+    wait until rising_edge(clk);
+    if (ena_6 = '1') then
+      if (is_jr = '0') or (watchdog_reset_l = '0') then
+        jr_l2 <= (others => '0');
+      elsif ctl2_wr = '1' then
+        jr_l2(to_integer(unsigned(ab(2 downto 0)))) <= cpu_data_out(0);
+      end if;
+    end if;
+  end process;
+
   p_db_mux_comb : process(hcnt, cpu_data_out, rams_data_out)
   begin
     -- simplified data source for video subsystem
@@ -906,7 +931,7 @@ begin
                                    iodec_in0_l, iodec_in1_l, iodec_dipsw_l,
                                    iodec_dsw1_l, in0_reg, in1_reg, dipsw_reg,
                                    dsw1_reg, cpu_vec_reg, menu_rom_q,
-                                   mio_cs, mio_dout)
+                                   mio_cs, mio_dout, is_jr)
   begin
     cpu_data_in <= rams_data_out;
     if (cpu_iorq_l = '0') and (cpu_m1_l = '0') then
@@ -919,6 +944,7 @@ begin
     elsif (mio_cs = '1') then
       cpu_data_in <= mio_dout;
     elsif ((machine = "01" or machine = "11") and cpu_addr(14) = '0') or
+          (is_jr = '1' and cpu_addr(15) = '1') or
           (machine = "10" and cpu_addr(15) = '0') then
       cpu_data_in <= rom_data_r;
     elsif (machine = "00" and cpu_addr(15) = '0') then
@@ -965,14 +991,19 @@ begin
         O_SNP_XY <= '1';
         O_SNP_A  <= ab;
         O_SNP_D  <= sync_bus_db;
+      elsif (is_jr = '1') and (scr_wr = '1') then
+        O_SNP_WE <= '1';                 -- Jr. Pac-Man: scroll
+        O_SNP_XY <= '1';
+        O_SNP_A  <= x"010";
+        O_SNP_D  <= sync_bus_db;
       end if;
     end if;
   end process;
 
   O_FLIP    <= control_reg(3);
   -- los bits 2, 6 y 7 del latch solo son bancos en Pengo
-  O_PALBANK <= control_reg(2) and is_pengo;
-  O_CTBANK  <= control_reg(6) and is_pengo;
+  O_PALBANK <= (control_reg(2) and is_pengo) or (jr_l2(0) and is_jr);
+  O_CTBANK  <= (control_reg(6) and is_pengo) or (jr_l2(1) and is_jr);
   O_GFXBANK <= control_reg(7) and is_pengo;
 
   --

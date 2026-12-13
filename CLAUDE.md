@@ -269,3 +269,34 @@ Sin repositorio todavía. Si se crea: no subir `roms/`, `sd/`, `impl/`, `build/`
   son las de las copias tipo Fantazia/Ataque Androide; mcs_c/mcs_d sí son originales). Los gráficos del banco 0 pueden diferir un poco del Moon Cresta original.
   La PROM sale de la carpeta JAPIREM (mismo CRC 6A0C7D87).
 - Simulación del core completo con `TAG=mc BOOT=7 PROG=sd/MOONCRST.ARC bash sim/run_arc.sh 700ms 0 600 3`: la VRAM muestra "HI-SCORE" (columna 0 en vertical).
+
+## 3h. Jr. Pac-Man (2026-12-13, sin probar en la placa)
+
+- **Máquina 1 + bit de variante** (`launch_m` = 5, `is_jr` en `arc.vhd`; byte de máquina del `.ARC` = 5; `O_MC` = variante, `O_GBK` = {prioridad del fondo,
+  banco de sprites, banco de caracteres}). Z80 a 3,072 MHz, IM 2 con el vector de `OUT (0),A` como Pac-Man, mismos E/S (5000/5040/5080) y DIP por defecto 0xC9.
+  Mapa: ROM 0x0000-0x3FFF y **0x8000-0xDFFF** (en la PSRAM con la dirección directa `rom_a = cpu_addr`; el bus síncrono excluye A15 = 1), RAM de vídeo 0x4000-0x47FF
+  (2 KB, códigos y color), RAM de trabajo 0x4800-0x4FFF, sprites 0x4FF0 / 0x5060 como Pac-Man, latch 1H en 0x5070-0x5077 (0 banco de paleta, 1 banco de tabla de color,
+  3 prioridad del fondo sobre sprites, 4 banco de caracteres, 5 banco de sprites) y **scroll en 0x5080** (el juego lo reescribe cada cuadro desde la variable 0x4926).
+- **Programa cifrado**: `JR_XOR` en `tools/mkarc.py` (tabla de `init_jrpacman` de MAME; descifra en el PC). Verificado: 0 diferencias con la memoria que ve MAME.
+  `python tools/mkarc.py jrpacman` (ROMs en `roms/jrpacman/`: jrp8d/8e/8h/8j/8k, jrp2c/2e y las 5 PROMs a290-27axv-*; paleta = 9e nibble bajo + 9f nibble alto).
+- **Vídeo** (`arc_render`, `jr = mc_s2 and not gal`): igual que Pac-Man (sprites, paleta, lookup) más: tiles con **scroll vertical solo en las columnas 2..33** (mapa de 54 filas,
+  `py = (y + scroll) mod 432`, verificado contra MAME 0.289), **color por columna** (RAM de vídeo 0x000-0x01F; `jcol`), columnas laterales 34,35,0,1 con código en 0x700-0x77F y atributo en
+  0x780-0x7FF (`jside`), 512 tiles / 128 sprites (bancos separados), bit de prioridad del fondo (los pixeles de tile distintos de 0 tapan los sprites). La RAM de vídeo del renderizador pasó
+  a 2 KB. El scroll llega como evento XY con dirección 0x010 (`jr_scr`); se latchea por banco al empezar la prelectura (`jsl0/jsl1`, `tf_jr0`, `tf_yq`).
+- **Modelo y pruebas**: `tools/jr/jrmodel.py` (modelo del estado -> imagen 288x224, igual a MAME), `tools/mame_ref/rand_jr.lua` (fuerza RAM aleatoria y regs en MAME y vuelca pixeles; el scroll se fuerza
+  vía la variable 0x4926), `tools/jr/mkcase.py` + `build/jr/runcases.sh "caso seed scroll pb ctb bgp cb sb"` (MAME vs modelo: 0 diferencias en 20 casos),
+  `build/jr/run_jr.sh` (`CASES="c2 c7" DISP=0..3`, sim/tb_jr.vhd + sim/cmp_jr.py: VHDL = modelo, 345 600 px, 0 diferencias en los 4 modos, 0 OVERRUN).
+- Nota: los sprites 0 y 7 (dirección 4FF0/4FFE) no existen en la placa (solo 4FF2-4FFD).
+- **Síntesis (2026-12-13, test17)**: lógica **89 %** (7679/8640), BSRAM **20/26**, DSP 4,25/10, registros 47 %, CLS 94 %; 0 violaciones de timing
+  (clk_core Fmax 30,3 MHz sobre 24,75; clk_pix 42,6 sobre 27; clk_mem 64,3 sobre 49,5). Bitstream: `impl/pnr/ARC_test17_jrpacman.fs`; paquete `sd/JRPACMAN.ARC`
+  (ARC3, 195 sectores). El menú acepta ahora el byte de máquina 5 (DIP de Pac-Man). **Sin probar en la placa.**
+- Regresión con el renderizador nuevo (misma sesión): Pac-Man (MAME, cuadro 1500) modos 0-3, Ms. Pac-Man (cuadro 3400) modos 0 y 3, Galaxian modos 0 y 2: 0 diferencias.
+  (`sim/tb_render.vhd` es de antes del paso de los gráficos a la PSRAM y ya no compila: usar `cmp_pac.py`/`cmp_gal.py`; `sim/tb_pac.vhd` ya conecta `mc_mode`/`mc_gbk`.)
+- Simulación del core completo (`TAG=jr BOOT=5 PROG=sd/JRPACMAN.ARC bash sim/run_arc.sh 900ms 0 100 8`): el Z80 ejecuta la ROM desde la PSRAM y hace el test de RAM inicial
+  (en MAME el juego tarda ~400 cuadros en llegar al attract: no se simula).
+- Rally-X se intentó antes (máquina 1 + variante 5) y se **descartó**: no cabía (8701 > 8640 celdas). Lo hecho está en `build/rallyx_descartado/`.
+
+- **test18 (2026-12-13)**: `arc_render` copia `xy`, `attr` y el scroll (`xy_f`, `attr_f`, `jr_scr_f`) al empezar cada cuadro HDMI: la CPU los escribe en cualquier momento y usados en vivo partian el cuadro
+  (una "ola" durante el scroll de Jr. Pac-Man). Lógica 91 %, 0 violaciones.
+- **test19 (2026-12-13)**: la salida del WSG (`arc_audio.vhd`) se centra en 128 (`onda x vol + 128 - 8 x vol`, como MAME: (onda - 8) x vol). Sin centrar, al acabar cada nota la salida caía de
+  golpe y el filtro de continua del audio HDMI lo oía como un "tic" (se notaba al final del sonido de comer pastillas). Afecta a Pac-Man, Ms. Pac-Man, Pengo, Jr. y Crush. Sin probar en la placa.

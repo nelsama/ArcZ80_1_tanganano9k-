@@ -251,7 +251,9 @@ begin
   begin
     wait until rising_edge(CLK);
     if (ENA_6 = '1') then
-      O_AUDIO(7 downto 0) <= audio_mul_out;
+      -- onda x volumen centrada en 128 (como el sonido de MAME: (onda - 8) x volumen). Sin centrar, al terminar una nota
+      -- la salida caia de golpe de onda_media x volumen a 0 y el filtro de continua del audio HDMI lo dejaba oir como un "tic"
+      O_AUDIO(7 downto 0) <= std_logic_vector(to_unsigned(to_integer(unsigned(audio_mul_out)) + 128 - 8 * to_integer(unsigned(audio_vol_out)), 8));
     end if;
   end process;
 
