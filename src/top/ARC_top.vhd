@@ -75,6 +75,10 @@ architecture Behavioral of ARC_top is
   signal pcm16        : unsigned(15 downto 0);
   signal spr_en       : std_logic;
   signal gal_mode     : std_logic;
+  signal inv_mode     : std_logic;
+  signal iv_we        : std_logic;
+  signal iv_a, iv_ra  : std_logic_vector(12 downto 0);
+  signal iv_d, iv_q, iv_rq : std_logic_vector(7 downto 0);
   signal mc_mode      : std_logic;
   signal mc_gbk       : std_logic_vector(2 downto 0);
   signal haudio       : std_logic_vector(31 downto 0);
@@ -267,6 +271,10 @@ begin
       I_GFX_A    => gfx_a,
       O_GFX_ACK  => gfx_ack,
       O_GFX_D    => gfx_d,
+      O_IV_WE    => iv_we,
+      O_IV_A     => iv_a,
+      O_IV_D     => iv_d,
+      I_IV_Q     => iv_q,
       O_MACHINE  => machine,
       O_SD_SCK   => sd_sck,
       O_SD_CMD   => sd_cmd,
@@ -282,6 +290,13 @@ begin
   sd_cs <= sd_cs_i;
   spr_en <= '0' when machine = "00" else '1';
   gal_mode <= '1' when machine = "11" else '0';
+  inv_mode <= '1' when (machine = "10") and (mc_mode = '1') else '0';
+
+  -- RAM de Space Invaders (puerto A: CPU; puerto B: renderizador)
+  u_ivram : entity work.arc_inv_ram
+    port map (
+      clk_a => core_clk25, we_a => iv_we, a_a => iv_a, d_a => iv_d, q_a => iv_q,
+      clk_b => clk_pix, a_b => iv_ra, q_b => iv_rq);
 
   -- ------------------------------------------------------------------
   -- Video: renderizador propio a 27 MHz (ROT90, 720x480)
@@ -298,6 +313,9 @@ begin
       mc_gbk   => mc_gbk,
       spr_en   => spr_en,
       gal_mode => gal_mode,
+      inv_mode => inv_mode,
+      iv_ra    => iv_ra,
+      iv_rq    => iv_rq,
       disp     => cfg_disp,
       ctbank   => ctbank,
       palbank  => palbank,

@@ -16,7 +16,7 @@ typedef unsigned long u32;
 #define TGT     REG(0xC004)   // 0 PSRAM (programa y graficos), 3 PROMs
 #define PAGE    REG(0xC00E)   // pagina de la PSRAM (bits 21:16): 0 programa, 1-4 graficos, 5-6 fuente del menu
 #define DMA     REG(0xC005)   // copia 512 bytes de la SD
-#define LAUNCH  REG(0xC006)   // 1 = Pac-Man/Ms. Pac-Man, 2 = Pengo, 3 = Galaxian, 5 = Jr. Pac-Man, 7 = Moon Cresta
+#define LAUNCH  REG(0xC006)   // 1 = Pac-Man/Ms. Pac-Man, 2 = Pengo, 3 = Galaxian, 5 = Jr. Pac-Man, 6 = Space Invaders, 7 = Moon Cresta
 #define WRB     REG(0xC007)   // escribe un byte en el destino
 #define RD_BURST REG(0xC00A)  // R: ultimo byte y pide otro
 #define PADS    REG(0xC00B)
@@ -354,7 +354,7 @@ done:
       seek_cl(gcl[i]);
       if (!sd_read(cur_lba)) return 0;
       if (!(buf[0] == 'A' && buf[1] == 'R' && buf[2] == 'C' && buf[3] == '3' &&
-            ((buf[4] >= 1 && buf[4] <= 3) || buf[4] == 5 || buf[4] == 7))) continue;
+            ((buf[4] >= 1 && buf[4] <= 3) || buf[4] == 5 || buf[4] == 6 || buf[4] == 7))) continue;
       gmach[i] = buf[4];
       for (k = 0; k < 24; ++k) gname[i][k] = buf[8 + k];
       gname[i][24] = 0;
@@ -418,10 +418,10 @@ static void message(const char *m, u8 color) {
 
 // --- configuracion ------------------------------------------------------------------
 // cfg: 0 imagen, 1 volumen, 2 DIP Pac-Man, 3 Pengo DSW2 (monedas), 4 Pengo DSW1,
-//      5 Galaxian DSW0, 6 Galaxian monedas (bits 7:6)
-#define NCFG 7
+//      5 Galaxian DSW0, 6 Galaxian monedas (bits 7:6), 7 Space Invaders (IN2: vidas b1-0, bonus b3)
+#define NCFG 8
 static u8 cfg[NCFG];
-static const u8 cfg_def[NCFG] = { 0, 0, 0xC9, 0xCC, 0xB0, 0x04, 0x00 };
+static const u8 cfg_def[NCFG] = { 0, 0, 0xC9, 0xCC, 0xB0, 0x04, 0x00, 0x00 };
 static u32 cfg_lba;                 // sector del fichero ARCCFG.BIN (0 = no existe)
 
 typedef struct { const char *name; u8 idx, mask, n; const u8 *vals; const char *const *txt; } item_t;
@@ -441,6 +441,8 @@ static const char *const t_ec[]   = { "4 COINS/1 CREDIT", "3 COINS/1 CREDIT", "2
 static const char *const t_gl[]   = { "2", "3" };
 static const char *const t_gb[]   = { "7000", "10000", "12000", "20000" };
 static const char *const t_gc[]   = { "1 COIN/1 CREDIT", "2 COINS/1 CREDIT", "1 COIN/2 CREDITS", "FREE PLAY" };
+static const char *const t_il[]   = { "3", "4", "5", "6" };
+static const char *const t_ib[]   = { "1500", "1000" };
 static const u8 v_01[] = { 0, 1, 2, 3 };
 static const u8 v_pl[] = { 0x00, 0x04, 0x08, 0x0C };
 static const u8 v_pb[] = { 0x00, 0x10, 0x20, 0x30 };
@@ -455,7 +457,8 @@ static const u8 v_ec[] = { 0x00, 0x88, 0x44, 0xCC, 0x22, 0xAA };
 static const u8 v_gl[] = { 0x00, 0x04 };
 static const u8 v_gb[] = { 0, 1, 2, 3 };
 static const u8 v_gc[] = { 0x00, 0x40, 0x80, 0xC0 };
-#define NITEMS 15
+static const u8 v_ib[] = { 0x00, 0x08 };
+#define NITEMS 17
 static const item_t items[NITEMS] = {
   { "DISPLAY",   0, 0x03, 4, v_01, t_disp },
   { "VOLUME",    1, 0x03, 4, v_01, t_vol },
@@ -471,7 +474,9 @@ static const item_t items[NITEMS] = {
   { "PEN COIN",  3, 0xFF, 6, v_ec, t_ec },
   { "GAL LIVES", 5, 0x04, 2, v_gl, t_gl },
   { "GAL BONUS", 5, 0x03, 4, v_gb, t_gb },
-  { "GAL COIN",  6, 0xC0, 4, v_gc, t_gc }
+  { "GAL COIN",  6, 0xC0, 4, v_gc, t_gc },
+  { "INV LIVES", 7, 0x03, 4, v_01, t_il },
+  { "INV BONUS", 7, 0x08, 2, v_ib, t_ib }
 };
 #define ROW_SAVE NITEMS
 #define ROW_BACK (NITEMS + 1)
@@ -487,6 +492,7 @@ static void apply_dip(u8 m) {
   if (m == 1 || m == 5) CFG_DIPA = cfg[2];                 // 5 = Jr. Pac-Man: mismos DIP que Pac-Man
   else if (m == 2) { CFG_DIPA = cfg[3]; CFG_DIPB = cfg[4]; }
   else if (m == 3 || m == 7) { CFG_DIPA = cfg[5]; CFG_DIPB = cfg[6]; }
+  else if (m == 6) CFG_DIPA = cfg[7];
 }
 
 // busca ARCCFG.BIN en la raiz; deja cfg_lba (0 si no esta)

@@ -22,7 +22,7 @@ for s in src/core/pkg_arc.vhd src/core/T80_Pack.vhd src/core/T80_ALU.vhd src/cor
          src/core/arc_audio.vhd src/core/arc_gal_snd_tab.vhd src/core/arc_gal_snd.vhd src/core/arc_stars_rom.vhd src/core/arc_debounce.vhd src/core/dac.vhd \
          src/core/arc_menu_rom.vhd src/core/arc_menu_io.vhd \
          sim/clk_arc_sim.vhd sim/psram_model.vhd src/boot/arc_prog_mem.vhd \
-         src/core/arc_clocks_gowin.vhd src/core/arc.vhd sim/sd_model.vhd sim/tb_arc.vhd; do
+         src/core/arc_clocks_gowin.vhd src/core/arc_inv_ram.vhd src/core/arc_inv_snd_tab.vhd src/core/arc_inv_snd.vhd src/core/arc.vhd sim/sd_model.vhd sim/tb_arc.vhd; do
   # si algo se recompila, se recompila todo lo que viene despues (orden de dependencias)
   if [ -n "$REDO" ] || [ ! -f "$B/.done_$(basename $s)" ] || [ "$s" -nt "$B/.done_$(basename $s)" ]; then
     $GHDL $F $s && touch "$B/.done_$(basename $s)"

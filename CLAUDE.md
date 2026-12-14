@@ -300,3 +300,21 @@ Sin repositorio todavía. Si se crea: no subir `roms/`, `sd/`, `impl/`, `build/`
   (una "ola" durante el scroll de Jr. Pac-Man). Lógica 91 %, 0 violaciones.
 - **test19 (2026-12-13)**: la salida del WSG (`arc_audio.vhd`) se centra en 128 (`onda x vol + 128 - 8 x vol`, como MAME: (onda - 8) x vol). Sin centrar, al acabar cada nota la salida caía de
   golpe y el filtro de continua del audio HDMI lo oía como un "tic" (se notaba al final del sonido de comer pastillas). Afecta a Pac-Man, Ms. Pac-Man, Pengo, Jr. y Crush. Sin probar en la placa.
+
+## 3i. Space Invaders (2026-12-13, sin probar en la placa)
+
+- **Máquina 2 + bit de variante** (`is_inv` en `arc.vhd`; byte de máquina del `.ARC` = 6; `python tools/mkarc.py invaders`, ROMs `roms/invaders/invaders.h/g/f/e`).
+  8080 emulado con el T80 (Mode 0, `IntE` exportado por `T80sed`). CPU a 1,9968 MHz y contadores de vídeo 320x262 a 4,992 MHz por NCO (`p_inv_time`); interrupciones en
+  las líneas 96 (RST 1 = CF) y 224 (RST 2 = D7) sólo si IntE. ROM 0000-1FFF (PSRAM), RAM 2000-3FFF (8 KB en BSRAM propia `arc_inv_ram`, doble reloj: la CPU y el renderizador la leen).
+  E/S: IN0-IN3 (IN3 = resultado del desplazador), OUT 2 cuenta, 3 sonido 1, 4 dato del desplazador, 5 sonido 2, 6 watchdog (ignorado).
+- **Vídeo**: mapa de bits 1 bpp (224 filas x 32 bytes, LSB a la izquierda), ROT270, `p_inv1` en `arc_render` (sin tiles ni sprites); color por franjas (rojo/verde) como la lámina
+  del original. Verificado contra MAME 0.289 (`tools/mame_ref/dump_inv.lua`, `sim/mkinv.py`, `sim/cmp_inv.py`): 0 diferencias en modos 0-3.
+- **Sonido** (`src/core/arc_inv_snd.vhd`): el original es analógico (SN76477 + discretos); se **reproducen muestras de 8 bits grabadas de MAME 0.289** (`tools/mkinvsnd.py` las
+  genera desde `tools/mame_ref/out/inv_s.wav`; van en el programa de 64 KB desde 0x2000 -> el menú no cambia; tabla de segmentos en `arc_inv_snd_tab.vhd`). 7 canales
+  (UFO, disparo, bonus por nivel con lazo; explosión, golpe, platillo, 4 notas de flota por flanco), 48 kHz, motor secuencial con anillo de estado, lee la PSRAM por el puerto
+  `gfx_*` (el renderizador queda bloqueado con `inv`). Puerto 3 b5 = silencio. No es una síntesis del circuito: es reproducción (fiel a lo que MAME oye).
+  Verificación: `sim/tb_invsnd.vhd` + `tools/chk_invsnd.py` (UFO idéntico a la muestra; los demás canales suenan).
+- Menú: DIP "INV LIVES" (3-6) y "INV BONUS" (1500/1000) en CONFIGURATION (`cfg[7]`).
+- **Síntesis (test21)**: lógica **99 %** (8545/8640), BSRAM 24/26, DSP 4,25/10, 0 violaciones (clk_core Fmax 32,3 sobre 24,75; clk_mem 72,9; clk_pix 36,8). Bitstream `impl/pnr/ARC_test21_invaders.fs`.
+  **Queda sin margen de lógica**: cualquier juego nuevo requiere recortar algo.
+- Regresión tras los cambios: Pac-Man modos 0/3, Ms. Pac-Man modo 3, Galaxian modos 0/2 (renderizador): 0 diferencias.

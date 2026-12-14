@@ -445,6 +445,19 @@ def build_jrpacman(romdir, args):
     return 5, 'JR. PAC-MAN', bytes(img), tiles, sprs, lut, wave, pal
 
 
+def build_invaders(romdir, args):
+    """Space Invaders (Taito/Midway, 8080): maquina 2 + bit de variante = byte 6. ROM de 8 KB en 0000-1FFF.
+    Sin graficos ni PROMs (video de mapa de bits)."""
+    img = bytearray(0x10000)
+    for name, base, crc in (('invaders.h', 0x0000, 0x734F5AD8), ('invaders.g', 0x0800, 0x6BFACA4A),
+                            ('invaders.f', 0x1000, 0x0CCEAD96), ('invaders.e', 0x1800, 0x14E538B0)):
+        img[base:base + 0x800] = need(romdir, name, 0x800, crc)
+    import mkinvsnd
+    blob, _ = mkinvsnd.layout()
+    img[mkinvsnd.BASE0:mkinvsnd.BASE0 + len(blob)] = blob
+    return 6, 'SPACE INVADERS', bytes(img), bytes(8192), bytes(8192), bytes(256), bytes(256), bytes(32)
+
+
 GAMES = {
     'pacman':   (build_pacman,   'pacman',    'PACMAN.ARC'),
     'mspacman': (build_mspacman, 'ms-pacman', 'MSPACMAN.ARC'),
@@ -460,6 +473,7 @@ GAMES = {
     'pacplus':  (build_pacplus,  'pacplus',   'PACPLUS.ARC'),
     'mspacatk': (build_mspacatk, 'mspacatk',  'MSPACATK.ARC'),
     'jrpacman': (build_jrpacman, 'jrpacman',  'JRPACMAN.ARC'),
+    'invaders': (build_invaders, 'invaders',  'INVADERS.ARC'),
 }
 
 

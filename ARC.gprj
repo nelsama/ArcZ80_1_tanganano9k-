@@ -25,6 +25,9 @@
         <File path="src/core/arc_rams.vhd" type="file.vhdl" enable="1"/>
         <File path="src/core/arc_render.vhd" type="file.vhdl" enable="1"/>
         <File path="src/core/arc_stars_rom.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_inv_ram.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_inv_snd_tab.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/core/arc_inv_snd.vhd" type="file.vhdl" enable="1"/>
         <File path="src/core/arc_gal_snd_tab.vhd" type="file.vhdl" enable="1"/>
         <File path="src/core/arc_gal_snd.vhd" type="file.vhdl" enable="1"/>
         <File path="src/core/arc_vram_addr.vhd" type="file.vhdl" enable="1"/>
